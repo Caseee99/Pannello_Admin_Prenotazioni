@@ -162,7 +162,7 @@ where.OR = searchWhere(passengerName);
         const user=request.user as any; if(user?.role!=='admin') return reply.code(403).send({error:'Solo admin'});
         const { text, pdfBase64 } = request.body as any;
         let raw=String(text||'');
-        if(pdfBase64){ try{ raw=extractPdfText(Buffer.from(pdfBase64,'base64')); }catch{ return reply.code(400).send({error:'PDF non leggibile'}); } }
+        if(pdfBase64){ try{ raw=await extractPdfText(Buffer.from(pdfBase64,'base64')); }catch{ return reply.code(400).send({error:'PDF non leggibile'}); } }
         if(raw.trim().length<20) return reply.code(400).send({error:'Testo PDF vuoto o non riconosciuto: incolla il testo del PDF'});
         const preview=parseGogoText(raw);
         const duplicates:any[]=[]; const conflicts:any[]=[];

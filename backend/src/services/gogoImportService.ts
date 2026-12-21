@@ -27,7 +27,7 @@ function decodePdfString(s:string){
   return s.replace(/\\([nrtbf()\\])/g,(_m,c)=>({n:'\n',r:'\r',t:'\t',b:'\b',f:'\f','(':'(',')':')','\\':'\\'} as any)[c])
     .replace(/\\([0-7]{1,3})/g,(_m,o)=>String.fromCharCode(parseInt(o,8)));
 }
-export function extractPdfText(buffer:Buffer):string{
+function extractPdfTextLegacy(buffer:Buffer):string{
   const raw=buffer.toString('latin1'); const chunks:string[]=[];
   const streamRe=/stream\r?\n([\s\S]*?)\r?\nendstream/g; let m:any;
   while((m=streamRe.exec(raw))){
@@ -48,6 +48,18 @@ export function extractPdfText(buffer:Buffer):string{
     if(out.trim()) chunks.push(out);
   }
   return chunks.join('\n').replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim();
+}
+// I PDF Gogò usano font CID Type0: il testo è in glyph ID e serve la
+// mappa ToUnicode. unpdf (PDF.js) la applica; il parser legacy resta fallback.
+export async function extractPdfText(buffer:Buffer):Promise<string>{
+  try{
+    const {extractText,getDocumentProxy}=await import('unpdf');
+    const pdf=await getDocumentProxy(new Uint8Array(buffer));
+    const {text}=await extractText(pdf,{mergePages:true});
+    const clean=String(text||'').replace(/\r/g,'').trim();
+    if(clean.length>=20) return clean;
+  }catch{ /* fallback sotto */ }
+  return extractPdfTextLegacy(buffer);
 }
 export function parseGogoText(input:string):GogoPreview{
   const text=input.replace(/\r/g,'').replace(/[ \t]+/g,' ');
