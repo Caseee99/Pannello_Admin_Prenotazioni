@@ -7,7 +7,7 @@ import { ReceiptText, Download, Loader2, FileCheck, FileText, CheckCircle2, Cloc
 export default function Reports() {
     const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-    const [selectedAgency, setSelectedAgency] = useState('Tutte');
+    const [selectedAgency, setSelectedAgency] = useState('Tutte'); const [selectedDriver,setSelectedDriver]=useState(''); const [summary,setSummary]=useState<any>(null);
     const [completedBookings, setCompletedBookings] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [agencies, setAgencies] = useState<string[]>([]);
@@ -29,13 +29,14 @@ export default function Reports() {
         async function fetchReports() {
             setLoading(true);
             try {
-                const [bookingsRes, driversRes, invoicesRes] = await Promise.all([
+                const [bookingsRes, driversRes, invoicesRes, summaryRes] = await Promise.all([
                     api.get('/bookings'),
                     api.get('/drivers'),
-                    api.get(`/reports/agency-invoices?month=${selectedMonth}&year=${selectedYear}`).catch(() => ({ data: [] }))
+                    api.get(`/reports/agency-invoices?month=${selectedMonth}&year=${selectedYear}`).catch(() => ({ data: [] })),
+                    api.get(`/reports/summary?month=${selectedMonth}&year=${selectedYear}&agency=${encodeURIComponent(selectedAgency)}${selectedDriver?`&driverId=${selectedDriver}`:''}`).catch(()=>({data:null}))
                 ]);
 
-                setAllDrivers(driversRes.data || []);
+                setAllDrivers(driversRes.data || []); setSummary(summaryRes.data);
                 const res = bookingsRes;
 
                 const invMap: Record<string, any> = {};
@@ -63,7 +64,8 @@ export default function Reports() {
 
                     if (!isAgency) {
                         const agencyMatch = selectedAgency === 'Tutte' || b.agency === selectedAgency;
-                        return isReportable && monthMatch && yearMatch && agencyMatch;
+                        const driverMatch = !selectedDriver || b.driverId === selectedDriver;
+                        return isReportable && monthMatch && yearMatch && agencyMatch && driverMatch;
                     }
 
                     return isReportable && monthMatch && yearMatch;
@@ -77,12 +79,12 @@ export default function Reports() {
             }
         }
         fetchReports();
-    }, [selectedMonth, selectedYear, selectedAgency, isAgency]);
+    }, [selectedMonth, selectedYear, selectedAgency, selectedDriver, isAgency]);
 
     const handleExportExcel = async () => {
         try {
             const queryAgency = isAgency ? encodeURIComponent(agencyName || 'MiaAgenzia') : encodeURIComponent(selectedAgency);
-            const query = `month=${selectedMonth}&year=${selectedYear}&agency=${queryAgency}`;
+            const query = `month=${selectedMonth}&year=${selectedYear}&agency=${queryAgency}${selectedDriver?`&driverId=${selectedDriver}`:''}`;
             const response = await api.get(`/reports/excel?${query}`, {
                 responseType: 'blob'
             });
@@ -102,7 +104,7 @@ export default function Reports() {
     const handleDownloadPDF = async () => {
         try {
             const queryAgency = isAgency ? encodeURIComponent(agencyName || 'MiaAgenzia') : encodeURIComponent(selectedAgency);
-            const query = `month=${selectedMonth}&year=${selectedYear}&agency=${queryAgency}`;
+            const query = `month=${selectedMonth}&year=${selectedYear}&agency=${queryAgency}${selectedDriver?`&driverId=${selectedDriver}`:''}`;
             const response = await api.get(`/reports/pdf?${query}`, {
                 responseType: 'blob'
             });
@@ -237,6 +239,9 @@ export default function Reports() {
                                 ))}
                             </select>
                         )}
+                        {!isAgency && (<select className="p-2 border rounded-md text-sm" value={selectedDriver} onChange={e=>setSelectedDriver(e.target.value)} aria-label="Seleziona Autista">
+                            <option value="">Tutti gli autisti</option>{allDrivers.map((d:any)=><option key={d.id} value={d.id}>{d.name}</option>)}
+                        </select>)}
                         <select 
                             className="p-2 border rounded-md text-sm"
                             value={selectedMonth}
@@ -271,6 +276,11 @@ export default function Reports() {
                 </div>
             </div>
 
+            {summary&&<div className="grid gap-4 sm:grid-cols-3">
+              <Card><CardContent className="p-5"><p className="text-xs font-bold text-gray-400 uppercase">Corse completate</p><p className="text-3xl font-black">{summary.total.count}</p></CardContent></Card>
+              <Card><CardContent className="p-5"><p className="text-xs font-bold text-gray-400 uppercase">Passeggeri</p><p className="text-3xl font-black">{summary.total.passengers}</p></CardContent></Card>
+              <Card><CardContent className="p-5"><p className="text-xs font-bold text-gray-400 uppercase">Totale periodo</p><p className="text-3xl font-black text-emerald-700">€{Number(summary.total.revenue).toFixed(2)}</p></CardContent></Card>
+            </div>}
             {!isAgency && (
                 <div className="grid gap-6 md:grid-cols-2">
                     <Card>

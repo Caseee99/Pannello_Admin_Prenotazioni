@@ -210,6 +210,41 @@ where.OR = searchWhere(passengerName);
         return {created,groupId,linkedBy:'externalRef+COLLEGATA'};
     });
 
+
+    // Azioni bulk (solo admin): assegna / rimuovi autista / completa / annulla.
+    // Ogni riga è verificata: conflitti e stati non validi vengono saltati con motivo,
+    // salvo forceConflict esplicito. Nessuna cancellazione fisica.
+    fastify.post('/bulk', async (request, reply) => {
+        const user=request.user as any; if(user?.role!=='admin') return reply.code(403).send({error:'Solo admin'});
+        const { ids, action, driverId, forceConflict } = request.body as any;
+        if(!Array.isArray(ids)||!ids.length||ids.length>100) return reply.code(400).send({error:'Seleziona da 1 a 100 prenotazioni'});
+        if(!['assign','unassign','complete','cancel'].includes(action)) return reply.code(400).send({error:'Azione bulk non valida'});
+        if(action==='assign'&&!driverId) return reply.code(400).send({error:'Autista mancante'});
+        const bookings=await prisma.booking.findMany({where:{id:{in:ids}}});
+        const byId=new Map(bookings.map((b:any)=>[b.id,b]));
+        const updated:any[]=[]; const skipped:any[]=[];
+        // Conflitti anche tra le righe selezionate assegnate allo stesso autista.
+        const assignedInBatch:any[]=[];
+        for(const id of ids){
+            const b:any=byId.get(id);
+            if(!b){ skipped.push({id,reason:'Non trovata'}); continue; }
+            if(b.status==='CANCELLED'&&action!=='cancel'){ skipped.push({id,reason:'Già annullata'}); continue; }
+            if(action==='complete'&&b.status!=='ASSIGNED'){ skipped.push({id,reason:'Completabile solo se assegnata'}); continue; }
+            if(action==='cancel'&&b.status==='COMPLETED'){ skipped.push({id,reason:'Già completata'}); continue; }
+            if(action==='assign'&&!forceConflict){
+                const conflicts=await driverConflicts(driverId,b.pickupAt,b.passengers,id);
+                const batchConflict=assignedInBatch.some((x:any)=>Math.abs(new Date(x.pickupAt).getTime()-new Date(b.pickupAt).getTime())<=60*60000);
+                if(conflicts.length||batchConflict){ skipped.push({id,reason:batchConflict?'Conflitto con altra corsa selezionata entro 60 minuti':'Conflitto autista/capacità',conflicts}); continue; }
+            }
+            const data:any = action==='assign' ? {driverId,status:'ASSIGNED',driverNotified:false}
+                : action==='unassign' ? {driverId:null,status:b.status==='ASSIGNED'?'CONFIRMED':b.status,driverNotified:false}
+                : action==='complete' ? {status:'COMPLETED'} : {status:'CANCELLED'};
+            const row=await prisma.booking.update({where:{id},data,include:{origin:true,destination:true,driver:true}});
+            updated.push(row); if(action==='assign') assignedInBatch.push(row);
+        }
+        return {action,updatedCount:updated.length,skippedCount:skipped.length,updated,skipped};
+    });
+
     // Esportazione Excel/PDF
     fastify.post('/export', async (request, reply) => {
         const { ids, format, status, startDate, endDate, passengerName } = request.body as any;

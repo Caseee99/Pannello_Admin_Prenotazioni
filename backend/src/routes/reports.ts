@@ -5,6 +5,8 @@ import * as XLSX from 'xlsx';
 import PDFDocument from 'pdfkit';
 import { format } from 'date-fns';
 import { it } from 'date-fns/locale';
+import { fromZonedTime } from 'date-fns-tz';
+import { reportSummaries } from '../services/reportSummary';
 
 
 
@@ -12,30 +14,33 @@ export default async function reportRoutes(fastify: FastifyInstance, options: Fa
     
     // Helper per ottenere l'intervallo del mese
     const getMonthRange = (month: number, year: number) => {
-        const start = new Date(year, month - 1, 1, 0, 0, 0, 0);
-        const end = new Date(year, month, 0, 23, 59, 59, 999);
-        return { start, end };
+        const mm=String(month).padStart(2,'0');
+        const next=month===12?`${year+1}-01`:`${year}-${String(month+1).padStart(2,'0')}`;
+        return { start: fromZonedTime(`${year}-${mm}-01T00:00:00`,'Europe/Rome'),
+                 end: new Date(fromZonedTime(`${next}-01T00:00:00`,'Europe/Rome').getTime()-1) };
     };
+    const monthWhere=(request:any)=>{
+        const {month,year,agency,driverId}=request.query as any; const user=request.user as any;
+        const m=parseInt(month)||new Date().getMonth()+1, y=parseInt(year)||new Date().getFullYear();
+        const {start,end}=getMonthRange(m,y);
+        const where:any={pickupAt:{gte:start,lte:end},status:'COMPLETED'};
+        if(user?.role==='agency'&&user.agencyId) where.agencyId=user.agencyId;
+        else { if(agency&&agency!=='Tutte') where.agency=agency; if(driverId) where.driverId=driverId; }
+        return {m,y,start,end,where};
+    };
+
+    // Riepilogo mese per agenzia/autista (admin; agenzia vede solo sé stessa)
+    fastify.get('/summary', async (request, reply) => {
+        const {m,y,where}=monthWhere(request);
+        const bookings=await prisma.booking.findMany({where,include:{driver:true},orderBy:{pickupAt:'asc'}});
+        const sums=reportSummaries(bookings);
+        const user=request.user as any;
+        return {month:m,year:y,total:sums.total,byAgency:sums.byAgency,byDriver:user?.role==='agency'?[]:sums.byDriver};
+    });
 
     // GET /api/reports/excel?month=3&year=2026&agency=NomeAgenzia
     fastify.get('/excel', async (request, reply) => {
-        const { month, year, agency } = request.query as any;
-        const user = request.user as any;
-        const m = parseInt(month) || new Date().getMonth() + 1;
-        const y = parseInt(year) || new Date().getFullYear();
-        const { start, end } = getMonthRange(m, y);
-
-        const where: any = {
-            pickupAt: { gte: start, lte: end },
-            status: 'COMPLETED'
-        };
-
-        // Se è un'agenzia, blocchiamo il filtro esclusivamente sul suo agencyId
-        if (user && user.role === 'agency' && user.agencyId) {
-            where.agencyId = user.agencyId;
-        } else if (agency && agency !== 'Tutte') {
-            where.agency = agency;
-        }
+        const { agency } = request.query as any; const user=request.user as any; const {m,y,where}=monthWhere(request);
 
         const bookings = await prisma.booking.findMany({
             where,
@@ -73,6 +78,9 @@ export default async function reportRoutes(fastify: FastifyInstance, options: Fa
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.json_to_sheet(data);
         XLSX.utils.book_append_sheet(wb, ws, 'Report Mensile');
+        const sums=reportSummaries(bookings);
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sums.byAgency.map(r=>({Agenzia:r.name,Corse:r.count,Passeggeri:r.passengers,'Totale (€)':r.revenue}))),'Riepilogo Agenzie');
+        if(!isAgencyUser) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sums.byDriver.map(r=>({Autista:r.name,Corse:r.count,Passeggeri:r.passengers,'Totale (€)':r.revenue}))),'Riepilogo Autisti');
 
         const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
@@ -84,22 +92,7 @@ export default async function reportRoutes(fastify: FastifyInstance, options: Fa
 
     // GET /api/reports/pdf?month=3&year=2026&agency=NomeAgenzia
     fastify.get('/pdf', async (request, reply) => {
-        const { month, year, agency } = request.query as any;
-        const user = request.user as any;
-        const m = parseInt(month) || new Date().getMonth() + 1;
-        const y = parseInt(year) || new Date().getFullYear();
-        const { start, end } = getMonthRange(m, y);
-
-        const where: any = {
-            pickupAt: { gte: start, lte: end },
-            status: 'COMPLETED'
-        };
-
-        if (user && user.role === 'agency' && user.agencyId) {
-            where.agencyId = user.agencyId;
-        } else if (agency && agency !== 'Tutte') {
-            where.agency = agency;
-        }
+        const { agency } = request.query as any; const user=request.user as any; const {m,y,start,where}=monthWhere(request);
 
         const bookings = await prisma.booking.findMany({
             where,

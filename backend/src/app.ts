@@ -13,6 +13,8 @@ import { pushRoutes } from './routes/pushRoutes';
 import { z } from 'zod';
 import rateLimit from '@fastify/rate-limit';
 import { getSessionToken, hasValidCsrf, isMutating } from './utils/session';
+import prisma from './utils/prisma';
+import { listAudit, recordAudit, systemRuntime } from './services/auditService';
 
 
 const buildServer = async (): Promise<FastifyInstance> => {
@@ -43,6 +45,14 @@ const buildServer = async (): Promise<FastifyInstance> => {
     // Health check
     server.get('/health', async (request, reply) => {
         return { status: 'OK', message: 'Backend is running', version: '1.0.1-' + new Date().toISOString() };
+    });
+    // Audit delle mutazioni autenticate: solo metodo/path/stato/ruolo, mai body o query.
+    server.addHook('onResponse', async (request, reply) => {
+        const user:any=(request as any).user;
+        const path=(request.raw.url||'').split('?')[0];
+        if(user && ['POST','PUT','PATCH','DELETE'].includes(request.method) && path.startsWith('/api/') && !path.startsWith('/api/push/cron-')){
+            recordAudit({actorRole:user.role||'unknown',agencyId:user.agencyId||null,action:request.method,path,statusCode:reply.statusCode});
+        }
     });
 
 
@@ -84,6 +94,17 @@ const buildServer = async (): Promise<FastifyInstance> => {
         protectedRoutes.register(reportRoutes, { prefix: '/api/reports' });
         protectedRoutes.register(agencyRoutes, { prefix: '/api/agencies' });
         protectedRoutes.register(pushRoutes, { prefix: '/api/push' });
+        // Salute operativa (solo admin): DB, cron ultimi run noti, push, audit recente.
+        protectedRoutes.get('/api/system/health', async (request:any, reply:any) => {
+            if(request.user?.role!=='admin') return reply.code(403).send({error:'Solo admin'});
+            let db='OK'; const t0=Date.now();
+            try{ await prisma.$queryRaw`SELECT 1`; }catch{ db='ERROR'; }
+            let pushSubscriptions:number|null=null;
+            try{ pushSubscriptions=await prisma.pushSubscription.count(); }catch{ pushSubscriptions=null; }
+            return { backend:'OK', database:db, databaseMs:Date.now()-t0, pushSubscriptions,
+              cronSecretConfigured: !!process.env.CRON_SECRET, vapidConfigured: !!(process.env.VAPID_PUBLIC_KEY&&process.env.VAPID_PRIVATE_KEY),
+              ...systemRuntime(), audit:listAudit(30) };
+        });
     });
 
     server.setErrorHandler((error, request, reply) => {

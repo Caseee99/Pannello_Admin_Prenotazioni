@@ -3,6 +3,7 @@ import React, { useEffect, useState, useMemo, useRef } from 'react';
 import api from '../lib/api';
 import { X, Car, Plus, Edit2, Info, Search, Loader2, FileDown, Download, CheckSquare, Square, ChevronLeft, ChevronRight, Users, TrendingUp, Euro, AlertTriangle, Send, ChevronDown, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import ConfirmModal, { type ConfirmState } from '../components/ConfirmModal';
 
 const COUNTRY_CODES = [
     { code: '+39', name: 'Italia', flag: '🇮🇹' },
@@ -92,6 +93,7 @@ export default function Bookings() {
     const statusDropdownRef = useRef<HTMLDivElement>(null);
 
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
+    const [confirm,setConfirm]=useState<ConfirmState>(null); const [bulkDriverId,setBulkDriverId]=useState('');
     const [currentPage, setCurrentPage] = useState(1);
     const ITEMS_PER_PAGE = 15;
 
@@ -417,16 +419,8 @@ export default function Bookings() {
         setShowDetailModal(true);
     };
 
-    const handleComplete = async (b: any) => {
-        if (!confirm('Vuoi segnare questa prenotazione come COMPLETATA?')) return;
-        try {
-            await api.patch(`/bookings/${b.id}`, { status: 'COMPLETED' });
-            fetchData(true);
-        } catch (e) {
-            console.error(e);
-            alert('Errore nell\'aggiornamento dello stato');
-        }
-    };
+    const handleComplete = (b: any) => setConfirm({title:'Completa corsa',message:`Segnare come COMPLETATA la corsa di ${b.passengerName||''}?`,confirmLabel:'Completa',onConfirm:async()=>{
+        try{await api.patch(`/bookings/${b.id}`,{status:'COMPLETED'});fetchData(true);}catch{alert('Errore aggiornamento stato');}}});
 
     useEffect(() => {
         fetchData(true);
@@ -512,15 +506,16 @@ Facci sapere se è tutto confermato, grazie!`;
         }
     };
 
-    const cancelBooking = async (id: string) => {
-        if (!confirm('Sei sicuro di voler CANCELLARE questa prenotazione? L\'azione non è reversibile.')) return;
-        try {
-            await api.delete(`/bookings/${id}`);
-            fetchData();
-        } catch (e) {
-            console.error(e);
-            alert('Errore nella cancellazione');
-        }
+    const cancelBooking = (id: string) => setConfirm({title:'Annulla prenotazione',message:'Annullare questa prenotazione? Resterà visibile come annullata.',confirmLabel:'Annulla corsa',danger:true,onConfirm:async()=>{
+        try{await api.delete(`/bookings/${id}`);fetchData();}catch{alert('Errore nella cancellazione');}}});
+    const bulkAction=(action:string)=>{
+        const labels:any={assign:'assegnare',unassign:'rimuovere l\'autista da',complete:'completare',cancel:'annullare'};
+        if(action==='assign'&&!bulkDriverId){alert('Seleziona un autista per l\'azione bulk');return;}
+        setConfirm({title:'Azione su più corse',message:`Vuoi ${labels[action]} ${selectedIds.length} corse selezionate? Le righe in conflitto o non valide verranno saltate e segnalate.`,confirmLabel:'Esegui',danger:action==='cancel',onConfirm:async()=>{
+          try{const r=await api.post('/bookings/bulk',{ids:selectedIds,action,driverId:bulkDriverId||undefined});
+            alert(`Bulk: ${r.data.updatedCount} aggiornate, ${r.data.skippedCount} saltate${r.data.skipped?.length?' ('+r.data.skipped.map((x:any)=>x.reason).join('; ')+')':''}`);
+            setSelectedIds([]);fetchData(true);
+          }catch(e:any){alert(e.response?.data?.error||'Errore azione bulk');}}});
     };
 
     const handleExport = async (format: 'excel' | 'pdf') => {
@@ -997,6 +992,15 @@ Facci sapere se è tutto confermato, grazie!`;
 
                 </div>
 
+                {!isAgency&&selectedIds.length>0&&<div className="flex flex-wrap items-center gap-2 bg-[#11355a] text-white rounded-2xl p-3">
+                    <b className="text-sm">{selectedIds.length} selezionate</b>
+                    <select aria-label="Autista bulk" className="text-gray-900 rounded-xl p-2 text-sm" value={bulkDriverId} onChange={e=>setBulkDriverId(e.target.value)}><option value="">Scegli autista</option>{drivers.map((d:any)=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
+                    <Button size="sm" className="bg-white text-[#11355a] rounded-xl" onClick={()=>bulkAction('assign')}>Assegna</Button>
+                    <Button size="sm" variant="outline" className="rounded-xl" onClick={()=>bulkAction('unassign')}>Rimuovi autista</Button>
+                    <Button size="sm" className="bg-emerald-600 text-white rounded-xl" onClick={()=>bulkAction('complete')}>Completa</Button>
+                    <Button size="sm" className="bg-red-600 text-white rounded-xl" onClick={()=>bulkAction('cancel')}>Annulla</Button>
+                    <button className="text-xs underline" onClick={()=>setSelectedIds([])}>Deseleziona</button>
+                </div>}
                 <div className="rounded-xl border border-gray-100 shadow-sm bg-white overflow-hidden">
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm text-left hidden md:table">
@@ -1744,7 +1748,6 @@ Facci sapere se è tutto confermato, grazie!`;
                                 {selectedBooking.status !== 'CANCELLED' && selectedBooking.status !== 'COMPLETED' && (
                                     <Button
                                         onClick={() => {
-                                            if (!confirm('Sei sicuro di voler ANNULLARE questa prenotazione?')) return;
                                             cancelBooking(selectedBooking.id);
                                             setShowDetailModal(false);
                                         }}
@@ -1882,6 +1885,7 @@ Facci sapere se è tutto confermato, grazie!`;
                     </div>
                 </div>
             )}
+                    <ConfirmModal state={confirm} onClose={()=>setConfirm(null)}/>
         </div>
     );
 }
