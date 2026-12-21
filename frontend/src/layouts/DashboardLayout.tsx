@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import api, { clearLegacyAuthStorage } from '../lib/api';
 import { LayoutDashboard, CalendarDays, Users, ReceiptText, LogOut, Menu, X, Settings, Car } from 'lucide-react';
 
 const adminNavigation = [
@@ -22,19 +23,20 @@ export default function DashboardLayout() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [role, setRole] = useState<string | null>(null);
     const [agencyName, setAgencyName] = useState<string | null>(null);
+    const [authChecked, setAuthChecked] = useState(false);
     const navigate = useNavigate();
     const location = useLocation();
 
     // Simple auth check right in layout
     useEffect(() => {
-        const token = localStorage.getItem('token');
-        if (!token) {
-            navigate('/login');
-        }
-        const storedRole = localStorage.getItem('role');
-        const storedAgencyName = localStorage.getItem('agencyName');
-        setRole(storedRole || 'admin');
-        setAgencyName(storedAgencyName);
+        clearLegacyAuthStorage();
+        api.get('/auth/me').then((res) => {
+            const user = res.data.user || {};
+            setRole(user.role || 'admin'); setAgencyName(user.name || null);
+            if (user.role) sessionStorage.setItem('role', user.role);
+            if (user.name) sessionStorage.setItem('agencyName', user.name);
+            setAuthChecked(true);
+        }).catch(() => navigate('/login'));
     }, [navigate]);
 
     const navigation = role === 'agency' ? agencyNavigation : adminNavigation;
@@ -108,8 +110,9 @@ export default function DashboardLayout() {
                 {/* Footer Sidebar (Logout) */}
                 <div className="p-4 mt-auto border-t border-white/10">
                     <button
-                        onClick={() => {
-                            localStorage.removeItem('token');
+                        onClick={async () => {
+                            try { await api.post('/auth/logout'); } catch { /* cookie scaduto */ }
+                            clearLegacyAuthStorage(); sessionStorage.removeItem('role'); sessionStorage.removeItem('agencyName');
                             navigate('/login');
                         }}
                         className="flex w-full items-center px-4 py-2.5 text-sm font-medium text-blue-200/50 rounded-md hover:bg-red-500/10 hover:text-red-400 transition-colors group"
@@ -149,7 +152,7 @@ export default function DashboardLayout() {
                 <main className="flex-1 overflow-y-auto p-4 sm:p-6">
                     <div className="mx-auto w-full max-w-7xl">
                         {/* Qui dentro verrà renderizzata la pagina corrente (Dashboard, Bookings, ecc.) */}
-                        <Outlet />
+                        {authChecked ? <Outlet /> : null}
                     </div>
                 </main>
             </div>

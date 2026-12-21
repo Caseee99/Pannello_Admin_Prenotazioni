@@ -24,7 +24,7 @@ function addDays(d: Date, n: number): Date {
 }
 
 export default function Dashboard() {
-    const role = typeof window !== 'undefined' ? localStorage.getItem('role') : null;
+    const role = typeof window !== 'undefined' ? sessionStorage.getItem('role') : null;
 
     // Rimossa redirezione automatica per agenzie
     const [selectedDate, setSelectedDate] = useState<Date>(new Date());

@@ -12,6 +12,7 @@ import agencyRoutes from './routes/agencies';
 import { pushRoutes } from './routes/pushRoutes';
 import { z } from 'zod';
 import rateLimit from '@fastify/rate-limit';
+import { getSessionToken, hasValidCsrf, isMutating } from './utils/session';
 
 
 const buildServer = async (): Promise<FastifyInstance> => {
@@ -61,12 +62,17 @@ const buildServer = async (): Promise<FastifyInstance> => {
             }
 
             try {
-                await request.jwtVerify();
-                // Saltiamo il controllo DB dell'attività agenzia su ogni singola richiesta
-                // per prioritizzare la stabilità e la velocità di caricamento parallelo.
-                // Eventuali deattivazioni possono essere gestite a livello di token o sessione.
+                const cookieToken = getSessionToken(request);
+                if (cookieToken) {
+                    (request as any).user = protectedRoutes.jwt.verify(cookieToken);
+                    if (isMutating(request.method) && !hasValidCsrf(request)) {
+                        return reply.code(403).send({ error: 'CSRF token mancante o non valido' });
+                    }
+                } else {
+                    // Fallback Bearer temporaneo per client API esistenti; il frontend usa solo cookie.
+                    await request.jwtVerify();
+                }
             } catch (err: any) {
-                server.log.error(err, '[AUTH ERROR]');
                 return reply.code(401).send({ error: 'Unauthorized' });
             }
         });
