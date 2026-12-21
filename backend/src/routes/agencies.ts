@@ -13,6 +13,7 @@ export default async function agencyRoutes(fastify: FastifyInstance, options: Fa
 
         const agencies = await prisma.agency.findMany({
             orderBy: { name: 'asc' },
+            select: { id: true, name: true, email: true, loginEmail: true, active: true, createdAt: true, updatedAt: true },
         });
         return agencies;
     });
@@ -39,6 +40,7 @@ export default async function agencyRoutes(fastify: FastifyInstance, options: Fa
                 loginEmail: loginEmail.toLowerCase().trim(),
                 passwordHash,
             },
+            select: { id: true, name: true, email: true, loginEmail: true, active: true, createdAt: true, updatedAt: true },
         });
 
         return agency;
@@ -65,6 +67,7 @@ export default async function agencyRoutes(fastify: FastifyInstance, options: Fa
         const agency = await prisma.agency.update({
             where: { id },
             data,
+            select: { id: true, name: true, email: true, loginEmail: true, active: true, createdAt: true, updatedAt: true },
         });
 
         return agency;

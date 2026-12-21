@@ -5,23 +5,7 @@ import { PrismaClient } from '@prisma/client';
 const prismaClientSingleton = () => {
   console.log(`[Prisma] Inizializzazione nuova istanza PrismaClient (PID: ${process.pid})`);
   
-  const client = new PrismaClient({
-    log: [
-      { level: 'query', emit: 'stdout' },
-      { level: 'info', emit: 'stdout' },
-      { level: 'warn', emit: 'stdout' },
-      { level: 'error', emit: 'stdout' },
-    ],
-  });
-
-  // Log delle query solo se necessario per debug profondo
-  // @ts-ignore
-  client.$on('query', (e: any) => {
-    // console.log('[Prisma Query] duration: ' + e.duration + 'ms');
-    if (e.duration > 500) {
-      console.warn(`[Prisma Slow Query] ${e.duration}ms: ${e.query}`);
-    }
-  });
+  const client = new PrismaClient({ log: ['warn','error'] });
 
   return client;
 };

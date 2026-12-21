@@ -8,6 +8,9 @@ import {
   sendUpcomingBookingAlerts,
 } from '../services/pushNotificationService';
 import { z } from 'zod';
+import { timingSafeEqual } from 'crypto';
+const requireAdmin=(request:any,reply:any)=>{const u=request.user as any; if(!u||u.role!=='admin'){reply.code(403).send({error:'Forbidden'});return false;} return true;};
+const validCronSecret=(provided:string)=>{const expected=(process.env.CRON_SECRET||'').trim(); if(!expected||!provided) return false; const a=Buffer.from(provided),b=Buffer.from(expected); return a.length===b.length && timingSafeEqual(a,b);};
 
 const SubscribeSchema = z.object({
   endpoint: z.string().url(),
@@ -25,10 +28,11 @@ export async function pushRoutes(fastify: FastifyInstance) {
 
   // Salva sottoscrizione dispositivo
   fastify.post('/subscribe', async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
     try {
       const parseResult = SubscribeSchema.safeParse(request.body);
       if (!parseResult.success) {
-        return reply.status(400).send({ error: 'Payload sottoscrizione non valido', details: parseResult.error.format() });
+        return reply.status(400).send({ error: 'Payload sottoscrizione non valido', details: 'Payload non valido' });
       }
 
       const userAgent = request.headers['user-agent'] as string | undefined;
@@ -44,14 +48,14 @@ export async function pushRoutes(fastify: FastifyInstance) {
       console.error('[PushRoutes] Errore salvataggio sottoscrizione:', err.message);
       return reply.status(500).send({
         success: false,
-        error: `Errore durante l'attivazione delle notifiche: ${err.message}`,
-        message: err.message,
+        error: 'Errore interno',
       });
     }
   });
 
   // Rimuovi sottoscrizione dispositivo
   fastify.post('/unsubscribe', async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
     try {
       const { endpoint } = request.body as { endpoint?: string };
       if (!endpoint) {
@@ -64,14 +68,14 @@ export async function pushRoutes(fastify: FastifyInstance) {
       console.error('[PushRoutes] Errore rimozione sottoscrizione:', err.message);
       return reply.status(500).send({
         success: false,
-        error: `Errore durante la disattivazione: ${err.message}`,
-        message: err.message,
+        error: 'Errore interno',
       });
     }
   });
 
   // Invia notifica di prova immediata
-  fastify.post('/test', async (_request, reply) => {
+  fastify.post('/test', async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
     try {
       const result = await broadcastNotification({
         title: '🔔 Test Notifica Push Admin',
@@ -104,14 +108,14 @@ export async function pushRoutes(fastify: FastifyInstance) {
       console.error('[PushRoutes] Errore invio notifica di prova:', err.message);
       return reply.status(500).send({
         success: false,
-        error: `Errore durante l'invio della notifica: ${err.message}`,
-        message: err.message,
+        error: 'Errore interno',
       });
     }
   });
 
   // Invia manualmente il riepilogo del mattino per test immediato
-  fastify.post('/test-daily', async (_request, reply) => {
+  fastify.post('/test-daily', async (request, reply) => {
+    if (!requireAdmin(request, reply)) return;
     try {
       const result = await sendDailyMorningDigest();
 
@@ -140,8 +144,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
       console.error('[PushRoutes] Errore invio riepilogo del mattino:', err.message);
       return reply.status(500).send({
         success: false,
-        error: `Errore durante l'invio del riepilogo: ${err.message}`,
-        message: err.message,
+        error: 'Errore interno',
       });
     }
   });
@@ -157,9 +160,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
       const secretParam = (request.query as any)?.secret;
       const secretHeader = request.headers['x-cron-secret'];
       const secretProvided = String(secretHeader || secretParam || '').trim();
-      const expectedSecret = (process.env.CRON_SECRET || 'secret-morning-cron-key-2026').trim();
-
-      if (!secretProvided || secretProvided !== expectedSecret) {
+      if (!validCronSecret(secretProvided)) {
         console.warn('[PushRoutes] Tentativo cron-morning non autorizzato (secret errato o assente)');
         return reply.status(401).send({ error: 'Unauthorized: Secret Cron non valido' });
       }
@@ -174,7 +175,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
         });
       } catch (err: any) {
         console.error('[PushRoutes] Errore esecuzione cron-morning:', err.message);
-        return reply.status(500).send({ error: err.message });
+        return reply.status(500).send({ error: 'Errore interno' });
       }
     },
   });
@@ -191,9 +192,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
       const secretParam = (request.query as any)?.secret;
       const secretHeader = request.headers['x-cron-secret'];
       const secretProvided = String(secretHeader || secretParam || '').trim();
-      const expectedSecret = (process.env.CRON_SECRET || 'secret-morning-cron-key-2026').trim();
-
-      if (!secretProvided || secretProvided !== expectedSecret) {
+      if (!validCronSecret(secretProvided)) {
         console.warn('[PushRoutes] Tentativo cron-upcoming non autorizzato (secret errato o assente)');
         return reply.status(401).send({ error: 'Unauthorized: Secret Cron non valido' });
       }
@@ -210,7 +209,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
         });
       } catch (err: any) {
         console.error('[PushRoutes] Errore esecuzione cron-upcoming:', err.message);
-        return reply.status(500).send({ error: err.message });
+        return reply.status(500).send({ error: 'Errore interno' });
       }
     },
   });

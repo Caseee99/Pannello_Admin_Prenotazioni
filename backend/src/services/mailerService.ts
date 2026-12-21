@@ -7,7 +7,6 @@ const EMAIL_USER = process.env.EMAIL_USER || 'consorziojubilee25tour@gmail.com';
 const EMAIL_PASS = process.env.EMAIL_PASS || ''; // Password per le app di Google
 
 console.log(`[MailerService] Inizializzazione email con Gmail SMTP:`);
-console.log(`[MailerService]   Mittente: ${EMAIL_USER}`);
 console.log(`[MailerService]   Password App configurata: ${EMAIL_PASS ? 'SI ✅' : 'NO ⚠️'}`);
 
 const transporter = nodemailer.createTransport({
@@ -94,7 +93,7 @@ export async function sendAssignmentEmail(payload: AssignmentEmailPayload): Prom
     `;
 
     try {
-        console.log(`[MailerService] Invio email a ${driver.email} via Gmail SMTP...`);
+        console.log('[MailerService] Invio email via Gmail SMTP...');
 
         const mailOptions = {
             from: `"Consorzio Jubilee 25 Tour" <${EMAIL_USER}>`,
@@ -104,7 +103,7 @@ export async function sendAssignmentEmail(payload: AssignmentEmailPayload): Prom
         };
 
         const info = await transporter.sendMail(mailOptions);
-        console.log(`[MailerService] ✅ Email inviata con successo a ${driver.email} (MessageID: ${info.messageId})`);
+        console.log('[MailerService] Email inviata con successo');
     } catch (error: any) {
         console.error(`[MailerService] ❌ Errore invio email a ${driver.email}:`, error.message);
         throw new Error(`Errore invio SMTP: ${error.message}`);

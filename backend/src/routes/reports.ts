@@ -222,7 +222,7 @@ export default async function reportRoutes(fastify: FastifyInstance, options: Fa
     // POST /api/reports/agency-invoices - Aggiorna tracciabilità fattura agenzia
     fastify.post('/agency-invoices', async (request, reply) => {
         const user = request.user as any;
-        if (user && user.role !== 'admin') {
+        if (!user || user.role !== 'admin') {
             return reply.code(403).send({ error: 'Solo l\'amministratore può gestire le fatture.' });
         }
 

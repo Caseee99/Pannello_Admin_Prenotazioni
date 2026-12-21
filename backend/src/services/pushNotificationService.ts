@@ -9,22 +9,9 @@ let vapidPublicKey = process.env.VAPID_PUBLIC_KEY || '';
 let vapidPrivateKey = process.env.VAPID_PRIVATE_KEY || '';
 const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:admin@cooperativataxi.it';
 
-if (!vapidPublicKey || !vapidPrivateKey) {
-  // Se non sono presenti in env, generiamo un set dinamico per lo sviluppo/test
-  const generatedKeys = webpush.generateVAPIDKeys();
-  vapidPublicKey = generatedKeys.publicKey;
-  vapidPrivateKey = generatedKeys.privateKey;
-  console.log('[PushService] ⚠️  Chiavi VAPID generate DINAMICAMENTE (non trovate nelle variabili d\'ambiente):');
-  console.log(`[PushService] VAPID_PUBLIC_KEY="${vapidPublicKey}"`);
-  console.log(`[PushService] VAPID_PRIVATE_KEY="${vapidPrivateKey}"`);
-  console.log('[PushService] ‼️  ATTENZIONE: Imposta queste chiavi su Render.com → Environment Variables!');
-  console.log('[PushService]    Le chiavi dinamiche cambiano ad ogni riavvio e invalidano le sottoscrizioni salvate nel DB.');
-} else {
-  const keyPreview = vapidPublicKey.slice(-10);
-  console.log(`[PushService] ✅ Chiavi VAPID caricate da variabili d'ambiente (pubKey termina con: ...${keyPreview})`);
-}
-
-webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+const vapidConfigured = !!(vapidPublicKey && vapidPrivateKey);
+if (!vapidConfigured) console.warn('[PushService] Chiavi VAPID non configurate: notifiche push disabilitate.');
+else webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
 
 export function getVapidPublicKey(): string {
   return vapidPublicKey;
