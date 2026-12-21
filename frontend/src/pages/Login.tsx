@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../lib/api';
+import api, { clearLegacyAuthStorage } from '../lib/api';
 import { Loader2 } from 'lucide-react';
 
 export default function Login() {
@@ -17,26 +17,11 @@ export default function Login() {
 
         try {
             const response = await api.post('/auth/login', { username, password });
-            if (response.data.token) {
-                const token = response.data.token as string;
-                localStorage.setItem('token', token);
-
-                // Decodifica semplice del payload JWT per leggere il ruolo
-                try {
-                    const payloadPart = token.split('.')[1];
-                    const decoded = JSON.parse(atob(payloadPart));
-                    if (decoded?.role) {
-                        localStorage.setItem('role', decoded.role);
-                    }
-                    if (decoded?.name) {
-                        localStorage.setItem('agencyName', decoded.name);
-                    }
-                } catch {
-                    // in caso di problemi nella decodifica, ignoriamo e restiamo sul flusso base
-                }
-
-                navigate('/');
-            }
+            clearLegacyAuthStorage();
+            const user = response.data.user;
+            if (user?.role) sessionStorage.setItem('role', user.role);
+            if (user?.name) sessionStorage.setItem('agencyName', user.name);
+            navigate('/');
         } catch (err: any) {
             setError(err.response?.data?.error || 'Errore di login');
         } finally {

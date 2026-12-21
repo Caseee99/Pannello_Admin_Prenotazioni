@@ -198,9 +198,9 @@ export default function Bookings() {
         return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
     };
 
-    const role = typeof window !== 'undefined' ? localStorage.getItem('role') : null;
+    const role = typeof window !== 'undefined' ? sessionStorage.getItem('role') : null;
     const isAgency = role === 'agency';
-    const agencyName = typeof window !== 'undefined' ? localStorage.getItem('agencyName') || '' : '';
+    const agencyName = typeof window !== 'undefined' ? sessionStorage.getItem('agencyName') || '' : '';
 
     const fetchData = async (silent = false) => {
         try {

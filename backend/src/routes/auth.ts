@@ -3,6 +3,7 @@ import prisma from '../utils/prisma';
 
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
+import { setSessionCookies, clearSessionCookies, getSessionToken, hasValidCsrf } from '../utils/session';
 
 
 
@@ -43,7 +44,8 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
                         { role: 'admin', email: adminEmail },
                         { expiresIn: '8h' }
                     );
-                    return { token };
+                    setSessionCookies(reply, token, 8*60*60);
+                    return { user: { role: 'admin', email: adminEmail } };
                 }
             } else {
                 console.warn('[AUTH] Credenziali admin non configurate. Login admin disabilitato.');
@@ -68,7 +70,8 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
                         },
                         { expiresIn: '12h' }
                     );
-                    return { token };
+                    setSessionCookies(reply, token, 12*60*60);
+                    return { user: { role: 'agency', agencyId: agency.id, email: agency.loginEmail, name: agency.name } };
                 }
             }
 
@@ -78,15 +81,17 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
         }
     });
 
-    fastify.get('/me', {
-        preValidation: [async (request, reply) => {
-            try {
-                await request.jwtVerify();
-            } catch (err) {
-                reply.code(401).send({ error: 'Unauthorized' });
-            }
-        }]
-    }, async (request, reply) => {
-        return { user: request.user };
+    const authenticate = async (request:any, reply:any) => {
+        try {
+            const cookieToken = getSessionToken(request);
+            if (cookieToken) request.user = fastify.jwt.verify(cookieToken);
+            else await request.jwtVerify();
+        } catch { reply.code(401).send({ error: 'Unauthorized' }); }
+    };
+    fastify.get('/me', { preValidation: [authenticate] }, async (request:any) => ({ user: request.user }));
+    fastify.post('/logout', { preValidation: [authenticate] }, async (request:any, reply:any) => {
+        if (getSessionToken(request) && !hasValidCsrf(request)) return reply.code(403).send({ error: 'CSRF token mancante o non valido' });
+        clearSessionCookies(reply);
+        return { ok: true };
     });
 }

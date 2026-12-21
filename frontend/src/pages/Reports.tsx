@@ -21,9 +21,9 @@ export default function Reports() {
     const [invoiceNotesInput, setInvoiceNotesInput] = useState('');
     const [savingInvoice, setSavingInvoice] = useState(false);
 
-    const role = typeof window !== 'undefined' ? localStorage.getItem('role') : null;
+    const role = typeof window !== 'undefined' ? sessionStorage.getItem('role') : null;
     const isAgency = role === 'agency';
-    const agencyName = typeof window !== 'undefined' ? localStorage.getItem('agencyName') || '' : '';
+    const agencyName = typeof window !== 'undefined' ? sessionStorage.getItem('agencyName') || '' : '';
 
     useEffect(() => {
         async function fetchReports() {
