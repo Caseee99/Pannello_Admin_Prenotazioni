@@ -105,6 +105,25 @@ export default function Bookings() {
     const [selectedDriverIdForSend, setSelectedDriverIdForSend] = useState('');
     const [sendingEmail, setSendingEmail] = useState(false);
     const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false);
+    const [showImportModal,setShowImportModal]=useState(false);
+    const [importText,setImportText]=useState(''); const [importPreview,setImportPreview]=useState<any>(null);
+    const [importBusy,setImportBusy]=useState(false); const [importForce,setImportForce]=useState(false);
+    const [importResolved,setImportResolved]=useState(false); const [groupContacts,setGroupContacts]=useState('');
+    const analyzeImport=async(file?:File)=>{
+      setImportBusy(true);
+      try{ let payload:any={text:importText};
+        if(file){ const buf=await file.arrayBuffer(); let bin=''; const bytes=new Uint8Array(buf);
+          for(let i=0;i<bytes.length;i+=8192) bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
+          payload=file.name.toLowerCase().endsWith('.pdf')?{pdfBase64:btoa(bin)}:{text:new TextDecoder().decode(buf)}; }
+        const r=await api.post('/bookings/import/gogo/preview',payload); setImportPreview(r.data); setImportResolved(false); setImportForce(false);
+      }catch(e:any){alert(e.response?.data?.error||'Analisi PDF non riuscita: incolla il testo del PDF');}
+      finally{setImportBusy(false);} };
+    const confirmImport=async()=>{ if(!importPreview) return; setImportBusy(true);
+      try{ await api.post('/bookings/import/gogo/confirm',{...importPreview,groupContacts,force:importForce,discrepanciesResolved:importResolved});
+        setShowImportModal(false); setImportPreview(null); setImportText(''); setGroupContacts(''); fetchData();
+        alert('Importazione completata: andata/ritorno collegati dalla pratica.');
+      }catch(e:any){alert(e.response?.data?.error||'Importazione non riuscita');}
+      finally{setImportBusy(false);} };
     const [formData, setFormData] = useState({
         pickupDate: '',
         pickupTime: '',
@@ -114,7 +133,7 @@ export default function Bookings() {
         price: '',
         passengerName: '',
         passengerPhone: '',
-        notes: '',
+        notes: '', externalRef: '',
         originId: '',
         destinationId: '',
         originRaw: '',
@@ -281,7 +300,7 @@ export default function Bookings() {
         setEditingBooking(null);
         setFormData({
             pickupDate: '', pickupTime: '', agencyId: '', agency: isAgency ? agencyName : '', passengers: 1, price: '',
-            passengerName: '', passengerPhone: '', notes: '',
+            passengerName: '', passengerPhone: '', notes: '', externalRef: '',
             originId: '', destinationId: '', originRaw: '', destinationRaw: '',
             isRoundTrip: false, returnDate: '', returnTime: ''
         });
@@ -308,7 +327,7 @@ export default function Bookings() {
             price: b.price || '',
             passengerName: b.passengerName || '',
             passengerPhone: b.passengerPhone || '',
-            notes: b.notes || '',
+            notes: b.notes || '', externalRef: b.externalRef || '',
             originId: b.originId || (b.originRaw ? 'OTHER' : ''),
             destinationId: b.destinationId || (b.destinationRaw ? 'OTHER' : ''),
             originRaw: b.originRaw || '',
@@ -654,9 +673,10 @@ Facci sapere se è tutto confermato, grazie!`;
                             : 'Inserisci e gestisci le prenotazioni manuali e assegna gli autisti.'}
                     </p>
                 </div>
+                <div className="flex gap-2">{!isAgency&&<Button onClick={()=>setShowImportModal(true)} variant="outline" className="rounded-xl h-11 px-5"><FileDown className="mr-2 h-5 w-5"/> Importa PDF Gogò</Button>}
                 <Button onClick={handleAddClick} className="bg-[#11355a] hover:bg-[#11355a]/90 text-white rounded-xl h-11 px-6 shadow-sm">
                     <Plus className="mr-2 h-5 w-5" /> Nuova Prenotazione
-                </Button>
+                </Button></div>
             </div>
 
             <div className="space-y-6">
@@ -902,11 +922,11 @@ Facci sapere se è tutto confermato, grazie!`;
                                 </select>
                             </div>
                             <div className="col-span-1 lg:col-span-2">
-                                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1.5 pl-1">Cliente / Telefono</label>
+                                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1.5 pl-1">Cerca cliente / pratica</label>
                                 <div className="relative">
                                     <input
                                         type="text"
-                                        placeholder="Cerca nome o numero..."
+                                        placeholder="Nome, telefono, pratica o email..."
                                         className="w-full border border-gray-100 rounded-xl p-2 pl-9 text-sm text-gray-600 bg-gray-50/30 hover:bg-white focus:bg-white transition-all outline-none focus:ring-2 focus:ring-[#11355a]/10"
                                         value={filters.passengerName}
                                         onChange={e => setFilters({ ...filters, passengerName: e.target.value })}
@@ -1060,7 +1080,7 @@ Facci sapere se è tutto confermato, grazie!`;
                                                 </td>
                                                 <td className="px-4 py-3">
                                                     <div className="flex flex-col group/phone">
-                                                        <span className="text-gray-900 font-bold text-sm truncate max-w-[140px]">{b.passengerName || '---'}</span>
+                                                        <span className="text-gray-900 font-bold text-sm truncate max-w-[140px]">{b.passengerName || '---'}</span>{b.externalRef&&<span className="text-[10px] font-bold text-blue-600">Pratica {b.externalRef}{String(b.notes||'').includes('[COLLEGATA:')?' • collegata':''}</span>}
                                                         <div className="flex items-center gap-1.5">
                                                             <span className="text-gray-400 text-xs truncate">{b.passengerPhone || '---'}</span>
                                                             {b.passengerPhone && (
@@ -1490,6 +1510,8 @@ Facci sapere se è tutto confermato, grazie!`;
                                 </div>
                             </div>
 
+                            <div className="mt-4"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Codice pratica (ricercabile)</label>
+                            <input className="w-full border-gray-200 rounded-xl p-2.5 sm:p-3 text-sm shadow-sm" placeholder="Es. 26/014818" value={formData.externalRef} onChange={e=>setFormData({...formData,externalRef:e.target.value})}/></div>
                             <div className="mt-4 sm:mt-6 border-t border-gray-100 pt-4">
                                 <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-1.5">Note Interne</label>
                                 <textarea rows={2} className="w-full border-gray-200 rounded-xl p-2.5 sm:p-3 text-sm shadow-sm" placeholder="Note aggiuntive per l'autista..." value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} />
@@ -1568,6 +1590,50 @@ Facci sapere se è tutto confermato, grazie!`;
             )}
 
             {/* Detail Modal */}
+
+            {showImportModal && (
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+              <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto p-5 space-y-4">
+                <div className="flex justify-between items-center"><h3 className="text-xl font-bold">Importa PDF Gogò — anteprima</h3>
+                <button onClick={()=>setShowImportModal(false)}><X/></button></div>
+                <p className="text-sm text-gray-500">Nessun inserimento automatico: controlla dati, discrepanze, doppioni e tariffa, poi conferma. Ritorno = arrivo a Molo Beverello.</p>
+                <input type="file" accept=".pdf,.txt" onChange={e=>e.target.files?.[0]&&analyzeImport(e.target.files[0])}/>
+                <textarea className="w-full border rounded-xl p-3 text-sm" rows={5} placeholder="Oppure incolla qui il testo del PDF Gogò" value={importText} onChange={e=>setImportText(e.target.value)}/>
+                <Button onClick={()=>analyzeImport()} disabled={importBusy}>{importBusy?'Analisi…':'Analizza testo'}</Button>
+                {importPreview&&<div className="space-y-3">
+                  {importPreview.warnings?.map((w:string,i:number)=><div key={i} className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">⚠️ {w}</div>)}
+                  {importPreview.discrepancies?.length>0&&<div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm">
+                    <b>Discrepanze tabella/note</b>{importPreview.discrepancies.map((d:any,i:number)=><div key={i}>{d.field}: tabella {d.tableValue} / note {d.noteValue}</div>)}
+                    <label className="flex gap-2 mt-2"><input type="checkbox" checked={importResolved} onChange={e=>setImportResolved(e.target.checked)}/> Ho corretto/verificato i valori qui sotto</label></div>}
+                  {importPreview.duplicates?.length>0&&<div className="bg-amber-50 border rounded-xl p-3 text-sm"><b>Possibili doppioni:</b>
+                    {importPreview.duplicates.map((d:any)=><div key={d.id}>{d.passengerName} • pratica {d.externalRef||'-'} • {new Date(d.pickupAt).toLocaleString('it-IT')}</div>)}
+                    <label className="flex gap-2 mt-2"><input type="checkbox" checked={importForce} onChange={e=>setImportForce(e.target.checked)}/> Inserisci comunque</label></div>}
+                  {importPreview.conflicts?.map((c:any,i:number)=><div key={i} className="bg-blue-50 border rounded-xl p-3 text-sm">Conflitti: {c.message}</div>)}
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {[['passengerName','Nominativo principale'],['passengerPhone','Cellulare'],['passengerEmail','Email'],['externalRef','Codice pratica']].map(([k,label])=>
+                      <label key={k} className="text-xs font-bold">{label}<input className="w-full border rounded-xl p-2 mt-1" value={importPreview[k]||''}
+                        onChange={e=>setImportPreview({...importPreview,[k]:e.target.value})}/></label>)}
+                    <label className="text-xs font-bold">Passeggeri totali<input type="number" className="w-full border rounded-xl p-2 mt-1" value={importPreview.passengers}
+                      onChange={e=>setImportPreview({...importPreview,passengers:Number(e.target.value)})}/></label>
+                    <label className="text-xs font-bold">Prezzo a tratta €<input type="number" className="w-full border rounded-xl p-2 mt-1" value={importPreview.pricePerLeg}
+                      onChange={e=>setImportPreview({...importPreview,pricePerLeg:Number(e.target.value)})}/></label>
+                  </div>
+                  <p className="text-sm bg-gray-50 rounded-xl p-3">{importPreview.tariffExplanation}{importPreview.pdfPricePerLeg?` • Prezzo PDF a tratta: €${importPreview.pdfPricePerLeg}`:''}</p>
+                  {importPreview.legs.map((leg:any,i:number)=><div key={i} className="grid sm:grid-cols-4 gap-2 border rounded-xl p-3">
+                    <b>{leg.direction==='RETURN'?'Ritorno':'Andata'}</b>
+                    <input type="date" className="border rounded-lg p-2" value={leg.date} onChange={e=>{const legs=[...importPreview.legs];legs[i]={...leg,date:e.target.value};setImportPreview({...importPreview,legs});}}/>
+                    <input type="time" className="border rounded-lg p-2" value={leg.time} onChange={e=>{const legs=[...importPreview.legs];legs[i]={...leg,time:e.target.value};setImportPreview({...importPreview,legs});}}/>
+                    <span className="text-sm">{leg.origin} → {leg.destination}</span></div>)}
+                  {importPreview.isGroup&&<textarea className="w-full border rounded-xl p-3 text-sm" rows={4}
+                    placeholder="Altri passeggeri del gruppo con cellulari e pratiche (vanno nelle note, unica pratica totale)"
+                    value={groupContacts} onChange={e=>setGroupContacts(e.target.value)}/>}
+                  <textarea className="w-full border rounded-xl p-3 text-sm" rows={4} value={importPreview.notes||''}
+                    onChange={e=>setImportPreview({...importPreview,notes:e.target.value})}/>
+                  <div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setShowImportModal(false)}>Annulla</Button>
+                  <Button onClick={confirmImport} disabled={importBusy||!importPreview.legs.length}>Conferma importazione</Button></div>
+                </div>}
+              </div></div>)}
+
             {showDetailModal && selectedBooking && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
                     <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh] sm:max-h-[92vh]">
@@ -1618,7 +1684,7 @@ Facci sapere se è tutto confermato, grazie!`;
                                 </div>
                                 <div>
                                     <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Dettagli</p>
-                                    <p className="text-sm text-gray-900">{selectedBooking.passengers} Pax • {selectedBooking.price ? `€${selectedBooking.price}` : 'P. da concordare'}</p>
+                                    <p className="text-sm text-gray-900">{selectedBooking.externalRef?`Pratica ${selectedBooking.externalRef} • `:''}{selectedBooking.passengers} Pax • {selectedBooking.price ? `€${selectedBooking.price}` : 'P. da concordare'}</p>
                                 </div>
                                 {selectedBooking.passengerPhone && (
                                     <div className="col-span-2">

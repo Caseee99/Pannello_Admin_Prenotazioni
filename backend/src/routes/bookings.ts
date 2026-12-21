@@ -4,8 +4,27 @@ import { sendManualEmailNotification } from '../services/notificationService';
 import { sendAssignmentEmail } from '../services/mailerService';
 import { generateExcel, generatePDF } from '../services/exportService';
 import { toZonedTime, fromZonedTime } from 'date-fns-tz';
+import { parseGogoText, extractPdfText, tariffForPassengers } from '../services/gogoImportService';
+import crypto from 'crypto';
 
 const TIMEZONE = 'Europe/Rome';
+const digits=(v:any)=>String(v||'').replace(/\D/g,'');
+async function driverConflicts(driverId:string,pickup:Date,passengers:number,excludeId?:string){
+  const driver=await prisma.driver.findUnique({where:{id:driverId}});
+  const nearby=await prisma.booking.findMany({where:{driverId,status:{notIn:['CANCELLED','COMPLETED']},
+    pickupAt:{gte:new Date(pickup.getTime()-60*60000),lte:new Date(pickup.getTime()+60*60000)},
+    ...(excludeId?{id:{not:excludeId}}:{})},select:{id:true,pickupAt:true,passengerName:true,passengers:true}});
+  const conflicts:any[]=[];
+  if(driver&&passengers>(driver.seats||4)) conflicts.push({type:'CAPACITY',message:`${passengers} passeggeri oltre i ${driver.seats} posti dell'autista`});
+  for(const b of nearby) conflicts.push({type:'DRIVER_OVERLAP',bookingId:b.id,pickupAt:b.pickupAt,passengerName:b.passengerName,message:'Autista già impegnato entro 60 minuti'});
+  return conflicts;
+}
+function searchWhere(q:string){
+  const d=digits(q);
+  return [{passengerName:{contains:q,mode:'insensitive'}},{passengerPhone:{contains:q,mode:'insensitive'}},
+    ...(d.length>=3?[{passengerPhone:{contains:d}}]:[]),
+    {externalRef:{contains:q,mode:'insensitive'}},{notes:{contains:q,mode:'insensitive'}},{agency:{contains:q,mode:'insensitive'}}];
+}
 
 export default async function bookingRoutes(fastify: FastifyInstance, options: FastifyPluginOptions) {
     // Lista prenotazioni (con filtri base)
@@ -35,10 +54,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
 
         // Ricerca per nome O telefono
         if (passengerName) {
-            where.OR = [
-                { passengerName: { contains: passengerName, mode: 'insensitive' } },
-                { passengerPhone: { contains: passengerName, mode: 'insensitive' } }
-            ];
+where.OR = searchWhere(passengerName);
         }
         if (startDate && endDate) {
             const start = fromZonedTime(`${startDate}T00:00:00`, TIMEZONE);
@@ -89,9 +105,9 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
  
     // Controlla duplicato prenotazione
     fastify.get('/check-duplicate', async (request, reply) => {
-        const { passengerName, passengerPhone, pickupDate, bookingId } = request.query as any;
+        const { passengerName, passengerPhone, pickupDate, bookingId, externalRef } = request.query as any;
 
-        if (!pickupDate || (!passengerName && !passengerPhone)) {
+        if (!pickupDate || (!passengerName && !passengerPhone && !externalRef)) {
             return { duplicate: false };
         }
 
@@ -100,6 +116,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
 
         let conditions: any[] = [];
 
+        if (externalRef) conditions.push({ externalRef: { equals: externalRef, mode:'insensitive' } });
         if (passengerPhone) {
             conditions.push({ passengerPhone: passengerPhone });
         }
@@ -139,6 +156,60 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
         return { duplicate: false };
     });
 
+
+    // Import semi-automatico PDF Gogò: anteprima, nessuna scrittura
+    fastify.post('/import/gogo/preview', async (request, reply) => {
+        const user=request.user as any; if(user?.role!=='admin') return reply.code(403).send({error:'Solo admin'});
+        const { text, pdfBase64 } = request.body as any;
+        let raw=String(text||'');
+        if(pdfBase64){ try{ raw=extractPdfText(Buffer.from(pdfBase64,'base64')); }catch{ return reply.code(400).send({error:'PDF non leggibile'}); } }
+        if(raw.trim().length<20) return reply.code(400).send({error:'Testo PDF vuoto o non riconosciuto: incolla il testo del PDF'});
+        const preview=parseGogoText(raw);
+        const duplicates:any[]=[]; const conflicts:any[]=[];
+        for(const leg of preview.legs){
+            const pickup=fromZonedTime(`${leg.date}T${leg.time}:00`,TIMEZONE);
+            const dayStart=fromZonedTime(`${leg.date}T00:00:00`,TIMEZONE), dayEnd=fromZonedTime(`${leg.date}T23:59:59`,TIMEZONE);
+            const dup=await prisma.booking.findMany({where:{status:{not:'CANCELLED'},pickupAt:{gte:dayStart,lte:dayEnd},OR:[
+                ...(preview.externalRef?[{externalRef:{equals:preview.externalRef,mode:'insensitive' as const}}]:[]),
+                ...(preview.passengerPhone?[{passengerPhone:{contains:digits(preview.passengerPhone)}}]:[]),
+                ...(preview.passengerName?[{passengerName:{equals:preview.passengerName,mode:'insensitive' as const}}]:[])]},
+                select:{id:true,pickupAt:true,passengerName:true,passengerPhone:true,externalRef:true,status:true}});
+            duplicates.push(...dup.map((d:any)=>({...d,legDirection:leg.direction})));
+            const nearby=await prisma.booking.findMany({where:{status:{notIn:['CANCELLED','COMPLETED']},
+                pickupAt:{gte:new Date(pickup.getTime()-60*60000),lte:new Date(pickup.getTime()+60*60000)}},
+                select:{id:true,pickupAt:true,passengerName:true,passengers:true,driverId:true}});
+            if(nearby.length) conflicts.push({legDirection:leg.direction,message:`${nearby.length} corse entro 60 minuti: verificare mezzi/autisti`,nearby});
+        }
+        return {...preview,duplicates,conflicts,requiresOperatorConfirmation:true};
+    });
+    // Conferma operatore: crea andata/ritorno collegati da externalRef + gruppo note
+    fastify.post('/import/gogo/confirm', async (request, reply) => {
+        const user=request.user as any; if(user?.role!=='admin') return reply.code(403).send({error:'Solo admin'});
+        const b=request.body as any;
+        if(!b.legs?.length) return reply.code(400).send({error:'Nessuna tratta da importare'});
+        if(b.discrepancies?.length && !b.discrepanciesResolved) return reply.code(409).send({error:'Discrepanze tabella/note da risolvere in anteprima',discrepancies:b.discrepancies});
+        const passengers=Number(b.passengers||1);
+        const price=b.pricePerLeg!==undefined?Number(b.pricePerLeg):tariffForPassengers(passengers).price;
+        if(b.externalRef && !b.force){
+            const existing=await prisma.booking.findFirst({where:{externalRef:{equals:b.externalRef,mode:'insensitive'},status:{not:'CANCELLED'}}});
+            if(existing) return reply.code(409).send({error:`Pratica ${b.externalRef} già presente in Dashboard`,duplicate:existing});
+        }
+        const locations=await prisma.location.findMany({where:{active:true}});
+        const findLoc=(name:string)=>locations.find((l:any)=>l.name.toLowerCase().includes(name.toLowerCase().includes('beverello')?'beverello':'napoli centrale'))||null;
+        const agency=await prisma.agency.findFirst({where:{name:{contains:'GOGO',mode:'insensitive'},active:true}});
+        const groupId=crypto.randomUUID();
+        const created=await prisma.$transaction(b.legs.map((leg:any)=>prisma.booking.create({data:{
+            pickupAt:fromZonedTime(`${leg.date}T${leg.time}:00`,TIMEZONE),
+            originId:findLoc(leg.origin)?.id||null,destinationId:findLoc(leg.destination)?.id||null,
+            originRaw:findLoc(leg.origin)?null:leg.origin,destinationRaw:findLoc(leg.destination)?null:leg.destination,
+            passengers,passengerName:b.passengerName,passengerPhone:b.passengerPhone||null,
+            agency:agency?.name||'GOGO VIAGGI',agencyId:agency?.id||null,price,
+            externalRef:b.externalRef||null,source:'Gogo PDF import',status:'CONFIRMED',
+            notes:`${leg.direction==='RETURN'?'[RITORNO] ':''}[COLLEGATA:${groupId}] ${b.notes||''}${b.groupContacts?`\nAltri passeggeri/contatti gruppo:\n${b.groupContacts}`:''}`.trim()
+        }})));
+        return {created,groupId,linkedBy:'externalRef+COLLEGATA'};
+    });
+
     // Esportazione Excel/PDF
     fastify.post('/export', async (request, reply) => {
         const { ids, format, status, startDate, endDate, passengerName } = request.body as any;
@@ -155,10 +226,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             // Se non ci sono ID specifici, usiamo i filtri correnti
             if (status) where.status = status;
             if (passengerName) {
-                where.passengerName = {
-                    contains: passengerName,
-                    mode: 'insensitive'
-                };
+where.OR = searchWhere(passengerName);
             }
             if (startDate && endDate) {
                 const start = fromZonedTime(`${startDate}T00:00:00`, TIMEZONE);
@@ -212,7 +280,9 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             originRaw,
             destinationRaw,
             notes,
-            driverId
+            driverId,
+            externalRef,
+            forceConflict
         } = request.body as any;
 
         const user = request.user as any;
@@ -227,6 +297,10 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             }
         }
 
+        if(driverId && user?.role!=='agency' && !forceConflict){
+            const conflicts=await driverConflicts(driverId,fromZonedTime(pickupAt,TIMEZONE),Number(passengers));
+            if(conflicts.length) return reply.code(409).send({error:'Conflitto autista/capacità',conflicts});
+        }
         const booking = await prisma.booking.create({
             data: {
                 pickupAt: fromZonedTime(pickupAt, TIMEZONE),
@@ -242,6 +316,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
                 destinationRaw,
                 notes,
                 driverId: user?.role === 'agency' ? null : (driverId || null),
+                externalRef: externalRef || null,
                 status: user?.role !== 'agency' && driverId ? 'ASSIGNED' : 'CONFIRMED',
                 source: 'Manual'
             }
@@ -269,7 +344,9 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             agency,
             agencyId,
             price,
-            notes
+            notes,
+            externalRef,
+            forceConflict
         } = request.body as any;
 
         const data: any = {};
@@ -307,6 +384,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
         if (agencyId !== undefined) data.agencyId = agencyId || null;
         if (price !== undefined) data.price = price ? Number(price) : null;
         if (notes !== undefined) data.notes = notes;
+        if (externalRef !== undefined) data.externalRef = externalRef || null;
 
         const user = request.user as any;
 
@@ -328,6 +406,15 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             delete data.agency; delete data.agencyId;
         }
 
+        if(user?.role!=='agency' && !forceConflict && (driverId!==undefined||pickupAt||passengers!==undefined)){
+            const existing=await prisma.booking.findUnique({where:{id}});
+            const effDriver=driverId!==undefined?driverId:existing?.driverId;
+            if(existing&&effDriver){
+                const conflicts=await driverConflicts(effDriver,pickupAt?fromZonedTime(pickupAt,TIMEZONE):existing.pickupAt,
+                    passengers!==undefined?Number(passengers):existing.passengers,id);
+                if(conflicts.length) return reply.code(409).send({error:'Conflitto autista/capacità',conflicts});
+            }
+        }
         const booking = await prisma.booking.update({
             where: { id },
             data,
