@@ -32,9 +32,13 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
             // 1) Tentativo login ADMIN (solo se le variabili sono configurate)
             const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
             const adminPassword = process.env.ADMIN_PASSWORD || '';
+            const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH || '';
+            const adminPasswordOk = adminPasswordHash
+                ? await bcrypt.compare(password, adminPasswordHash)
+                : (!!adminPassword && password === adminPassword);
 
-            if (adminEmail && adminPassword) {
-                if ((providedUsername === adminEmail || providedUsername === 'admin') && password === adminPassword) {
+            if (adminEmail && (adminPassword || adminPasswordHash)) {
+                if ((providedUsername === adminEmail || providedUsername === 'admin') && adminPasswordOk) {
                     const token = fastify.jwt.sign(
                         { role: 'admin', email: adminEmail },
                         { expiresIn: '8h' }
@@ -42,7 +46,7 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
                     return { token };
                 }
             } else {
-                console.warn('[AUTH] ADMIN_EMAIL o ADMIN_PASSWORD non configurati. Login admin disabilitato.');
+                console.warn('[AUTH] Credenziali admin non configurate. Login admin disabilitato.');
             }
 
             // 2) Tentativo login AGENZIA
@@ -53,10 +57,7 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
             });
 
             if (agency) {
-                if (!agency.active) {
-                    return reply.code(403).send({ error: 'Account disattivato' });
-                }
-                const ok = await bcrypt.compare(password, agency.passwordHash);
+                const ok = agency.active && await bcrypt.compare(password, agency.passwordHash);
                 if (ok) {
                     const token = fastify.jwt.sign(
                         {
@@ -82,7 +83,7 @@ export default async function authRoutes(fastify: FastifyInstance, options: Fast
             try {
                 await request.jwtVerify();
             } catch (err) {
-                reply.send(err);
+                reply.code(401).send({ error: 'Unauthorized' });
             }
         }]
     }, async (request, reply) => {

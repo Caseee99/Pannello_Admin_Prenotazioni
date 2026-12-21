@@ -60,11 +60,7 @@ export function initCronJobs() {
   cronTasks.push(upcomingTask);
   console.log('[CronService] ✅ Cron IMMINENTI attivato → Ogni 30 minuti (Europe/Rome)');
 
-  console.log('[CronService] 📌 REMINDER: Per garantire le notifiche su Render.com piano gratuito,');
-  console.log('[CronService]    configura cron-job.org con i seguenti endpoint:');
-  console.log(`[CronService]    • 08:00 daily  → GET /api/push/cron-morning?secret=${process.env.CRON_SECRET || 'secret-morning-cron-key-2026'}`);
-  console.log(`[CronService]    • ogni 30 min  → GET /api/push/cron-upcoming?secret=${process.env.CRON_SECRET || 'secret-morning-cron-key-2026'}`);
-  console.log('[CronService]    • ogni 14 min  → GET /health  (keep-alive per evitare il sleep)');
+  console.log('[CronService] Configurare un cron esterno per keep-alive e notifiche (secret solo nelle variabili d\'ambiente dello scheduler).');
 }
 
 export function stopCronJobs() {

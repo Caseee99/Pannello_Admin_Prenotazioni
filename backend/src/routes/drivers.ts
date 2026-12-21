@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyPluginOptions } from 'fastify';
 import prisma from '../utils/prisma';
 
 
+const requireAdmin=(request:any,reply:any)=>{const u=request.user as any; if(!u||u.role!=='admin'){reply.code(403).send({error:'Forbidden'});return false;} return true;};
 export default async function driverRoutes(fastify: FastifyInstance, options: FastifyPluginOptions) {
     // Lista autisti con availabilities
     fastify.get('/', async (request, reply) => {
@@ -15,11 +16,14 @@ export default async function driverRoutes(fastify: FastifyInstance, options: Fa
             },
             orderBy: { name: 'asc' }
         });
+        const user = request.user as any;
+        if (user?.role === 'agency') return drivers.map((d:any)=>({id:d.id,name:'Autista',seats:d.seats,licensePlate:d.licensePlate,active:d.active}));
         return drivers;
     });
 
     // Creazione autista
     fastify.post('/', async (request, reply) => {
+        if (!requireAdmin(request, reply)) return;
         const { name, phone, email, licensePlate, seats } = request.body as any;
         const driver = await prisma.driver.create({
             data: { name, phone, email, licensePlate, seats: seats ? Number(seats) : 4 }
@@ -29,6 +33,7 @@ export default async function driverRoutes(fastify: FastifyInstance, options: Fa
 
     // Aggiorna autista (es: attivazione/disattivazione o modifica anagrafica)
     fastify.patch('/:id', async (request, reply) => {
+        if (!requireAdmin(request, reply)) return;
         const { id } = request.params as any;
         const { active, name, phone, email, licensePlate, seats } = request.body as any;
         
@@ -49,6 +54,7 @@ export default async function driverRoutes(fastify: FastifyInstance, options: Fa
 
     // Modifica disponibilità
     fastify.patch('/:id/availability', async (request, reply) => {
+        if (!requireAdmin(request, reply)) return;
         const { id } = request.params as { id: string };
         const body = request.body as any;
         const driverId = id;

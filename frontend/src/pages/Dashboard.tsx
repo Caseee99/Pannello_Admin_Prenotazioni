@@ -185,7 +185,7 @@ export default function Dashboard() {
             <div className="grid gap-6 lg:grid-cols-2">
                 <Card className="rounded-[2rem] border-0 shadow-xl shadow-gray-200/50 bg-white overflow-hidden p-6">
                     <div className="flex items-center justify-between mb-6">
-                        <CardTitle className="text-xl font-bold text-gray-900">Andamento Corse 2026</CardTitle>
+                        <CardTitle className="text-xl font-bold text-gray-900">Andamento Corse {new Date().getFullYear()}</CardTitle>
                         <div className="bg-gray-50 px-3 py-1 rounded-full text-[10px] font-bold text-gray-400 uppercase tracking-widest">Anno Corrente</div>
                     </div>
                     <AnalyticsChart data={analyticsData} />

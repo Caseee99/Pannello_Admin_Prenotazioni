@@ -381,11 +381,11 @@ export default function NotificationToggle() {
                 </p>
                 <p>
                   <span className="text-amber-600">✓ Riepilogo mattino</span> (ore 08:00 ogni giorno):<br />
-                  <span className="text-blue-600">GET</span> /api/push/cron-morning?secret=secret-morning-cron-key-2026
+                  <span className="text-blue-600">GET</span> /api/push/cron-morning (header x-cron-secret configurato solo nello scheduler)
                 </p>
                 <p>
                   <span className="text-purple-600">✓ Alert imminenti</span> (ogni 30 min):<br />
-                  <span className="text-blue-600">GET</span> /api/push/cron-upcoming?secret=secret-morning-cron-key-2026
+                  <span className="text-blue-600">GET</span> /api/push/cron-upcoming (header x-cron-secret configurato solo nello scheduler)
                 </p>
               </div>
               <a

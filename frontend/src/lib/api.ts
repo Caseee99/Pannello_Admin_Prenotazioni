@@ -10,7 +10,6 @@ const api = axios.create({
     },
 });
 
-console.log('--- API Client Initialized with URL:', API_URL);
 
 api.interceptors.request.use((config) => {
     const token = localStorage.getItem('token');
@@ -26,8 +25,7 @@ api.interceptors.request.use((config) => {
         });
     }
 
-    console.log(`[API Request] ${config.method?.toUpperCase()} ${config.url}`, token ? '(Token present)' : '(No token)');
-    if (token && config.headers) {
+        if (token && config.headers) {
         config.headers.Authorization = `Bearer ${token}`;
     }
     return config;

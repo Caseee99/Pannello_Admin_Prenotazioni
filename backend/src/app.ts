@@ -11,7 +11,6 @@ import reportRoutes from './routes/reports';
 import agencyRoutes from './routes/agencies';
 import { pushRoutes } from './routes/pushRoutes';
 import { z } from 'zod';
-import prisma from './utils/prisma';
 import rateLimit from '@fastify/rate-limit';
 
 
@@ -20,14 +19,18 @@ const buildServer = async (): Promise<FastifyInstance> => {
         logger: true,
     });
 
-    await server.register(cors, {
-        origin: '*',
-        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-        credentials: true,
-    });
-
-    await server.register(jwt, {
-        secret: process.env.JWT_SECRET || 'super-secret',
+    const allowedOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || 'https://pannello-admin-prenotazioni.vercel.app,http://localhost:5173').split(',').map((o) => o.trim()).filter(Boolean);
+    await server.register(cors, { origin: allowedOrigins, methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'], credentials: true });
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) throw new Error('JWT_SECRET non configurato');
+    await server.register(jwt, { secret: jwtSecret });
+    server.addHook('onSend', async (_request, reply) => {
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('X-Frame-Options', 'DENY');
+        reply.header('Referrer-Policy', 'no-referrer');
+        reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+        reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+        if (process.env.NODE_ENV === 'production') reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     });
 
 
@@ -64,74 +67,8 @@ const buildServer = async (): Promise<FastifyInstance> => {
                 // Eventuali deattivazioni possono essere gestite a livello di token o sessione.
             } catch (err: any) {
                 server.log.error(err, '[AUTH ERROR]');
-                return reply.code(401).send({ error: 'Unauthorized', message: err.message });
+                return reply.code(401).send({ error: 'Unauthorized' });
             }
-        });
-
-        // Debug & Diagnostics (ADMIN ONLY)
-        protectedRoutes.get('/db-test', async (request, reply) => {
-            const user = request.user as any;
-            if (!user || user.role !== 'admin') {
-                return reply.code(403).send({ error: 'Forbidden: solo gli admin possono accedere' });
-            }
-            try {
-                const count = await prisma.booking.count();
-                return { status: 'OK', count, message: 'Database connection successful' };
-            } catch (err: any) {
-                server.log.error(err, '[DB TEST ERROR]');
-                return reply.code(500).send({ status: 'ERROR', error: err.message, stack: err.stack });
-            }
-        });
-
-        protectedRoutes.get('/db-debug', async (request, reply) => {
-            const user = request.user as any;
-            if (!user || user.role !== 'admin') {
-                return reply.code(403).send({ error: 'Forbidden: solo gli admin possono accedere' });
-            }
-            try {
-                const now = new Date();
-                const bookings = await prisma.booking.findMany({
-                    where: {
-                        pickupAt: {
-                            gte: new Date(now.getTime() - 24 * 60 * 60 * 1000), // Ultime 24h
-                            lte: new Date(now.getTime() + 24 * 60 * 60 * 1000)  // Prossime 24h
-                        }
-                    },
-                    orderBy: { pickupAt: 'asc' },
-                    include: { driver: true }
-                });
-                return {
-                    status: 'OK',
-                    serverTime: now.toISOString(),
-                    localTimeEstimate: now.toLocaleString('it-IT', { timeZone: 'Europe/Rome' }),
-                    count: bookings.length,
-                    bookings: bookings.map(b => ({
-                        id: b.id,
-                        pickupAt: b.pickupAt,
-                        status: b.status,
-                        driver: b.driver?.name
-                    }))
-                };
-            } catch (err: any) {
-                return reply.code(500).send({ error: err.message });
-            }
-        });
-
-        protectedRoutes.get('/diagnostics', async (request, reply) => {
-            const user = request.user as any;
-            if (!user || user.role !== 'admin') {
-                return reply.code(403).send({ error: 'Forbidden: solo gli admin possono accedere' });
-            }
-            return reply.send({
-                status: 'OK',
-                env: {
-                    NODE_ENV: process.env.NODE_ENV
-                },
-                time: {
-                    utc: new Date().toISOString(),
-                    localEstimate: new Date().toLocaleString('it-IT', { timeZone: 'Europe/Rome' })
-                }
-            });
         });
 
         protectedRoutes.register(locationRoutes, { prefix: '/api/locations' });
@@ -144,24 +81,9 @@ const buildServer = async (): Promise<FastifyInstance> => {
     });
 
     server.setErrorHandler((error, request, reply) => {
-        // Log dettagliato per errori Prisma
-        if (error.message.includes('Prisma') || error.message.includes('Can\'t reach database')) {
-            server.log.error({
-                msg: '[DATABASE CRITICAL ERROR]',
-                error: error.message,
-                code: (error as any).code,
-                meta: (error as any).meta,
-                stack: error.stack
-            });
-        } else {
-            server.log.error(error, '[GLOBAL ERROR]');
-        }
-        
-        reply.status(500).send({ 
-            error: 'Internal Server Error', 
-            message: error.message,
-            timestamp: new Date().toISOString()
-        });
+        server.log.error(error, '[GLOBAL ERROR]');
+        const status = (error as any).statusCode && (error as any).statusCode < 500 ? (error as any).statusCode : 500;
+        reply.status(status).send({ error: status === 500 ? 'Internal Server Error' : error.message });
     });
 
     return server;

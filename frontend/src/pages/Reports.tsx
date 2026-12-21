@@ -253,7 +253,7 @@ export default function Reports() {
                             onChange={(e) => setSelectedYear(parseInt(e.target.value))}
                             aria-label="Seleziona Anno"
                         >
-                            {[2024, 2025, 2026].map(y => (
+                            {Array.from({length:5},(_,i)=>new Date().getFullYear()-3+i).map(y => (
                                 <option key={y} value={y}>{y}</option>
                             ))}
                         </select>

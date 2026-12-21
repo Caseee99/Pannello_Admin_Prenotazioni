@@ -112,11 +112,13 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             });
         }
 
+        const user = request.user as any;
         let where: any = {
             pickupAt: { gte: start, lte: end },
             status: { not: 'CANCELLED' },
             OR: conditions
         };
+        if (user?.role === 'agency') where.agencyId = user.agencyId;
 
         if (bookingId) {
             where.id = { not: bookingId };
@@ -131,10 +133,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
         });
 
         if (existingBooking) {
-            return {
-                duplicate: true,
-                booking: existingBooking
-            };
+            return { duplicate: true, booking: { id: existingBooking.id, pickupAt: existingBooking.pickupAt, origin: existingBooking.origin, destination: existingBooking.destination } };
         }
 
         return { duplicate: false };
@@ -174,15 +173,12 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             }
         }
 
-        const bookings = await prisma.booking.findMany({
+        let bookings:any[] = await prisma.booking.findMany({
             where,
-            include: {
-                origin: true,
-                destination: true,
-                driver: true,
-            },
+            include: { origin: true, destination: true, driver: true },
             orderBy: { pickupAt: 'asc' }
         });
+        if (user?.role==='agency') bookings=bookings.map((b:any)=>({...b,driver:b.driver?{id:b.driver.id,name:'Autista Assegnato',licensePlate:b.driver.licensePlate}:null}));
 
         if (format === 'excel') {
             const buffer = generateExcel(bookings as any);
@@ -245,8 +241,8 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
                 originRaw,
                 destinationRaw,
                 notes,
-                driverId: driverId || null,
-                status: driverId ? 'ASSIGNED' : 'CONFIRMED',
+                driverId: user?.role === 'agency' ? null : (driverId || null),
+                status: user?.role !== 'agency' && driverId ? 'ASSIGNED' : 'CONFIRMED',
                 source: 'Manual'
             }
         });
@@ -329,6 +325,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             if ('driverId' in data) delete data.driverId;
             if ('status' in data) delete data.status;
             if ('driverNotified' in data) delete data.driverNotified;
+            delete data.agency; delete data.agencyId;
         }
 
         const booking = await prisma.booking.update({
@@ -384,7 +381,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
             await sendManualEmailNotification(id, driverId);
             return { success: true, message: 'Notifica email inviata con successo.' };
         } catch (err: any) {
-            return reply.code(500).send({ error: err.message || 'Errore nell\'invio della notifica' });
+            return reply.code(500).send({ error: 'Errore nell\'invio della notifica' });
         }
     });
 
@@ -396,15 +393,7 @@ export default async function bookingRoutes(fastify: FastifyInstance, options: F
         const emailUser = process.env.EMAIL_USER || 'consorziojubilee25tour@gmail.com';
         const hasEmailPass = !!process.env.EMAIL_PASS;
 
-        return {
-            method: 'Gmail SMTP (nodemailer)',
-            configured: !!(emailUser && hasEmailPass),
-            from: `Consorzio Jubilee 25 Tour <${emailUser}>`,
-            user: emailUser,
-            passConfigured: hasEmailPass,
-            envKeysFound: Object.keys(process.env).filter(k => k.includes('EMAIL') || k.includes('SMTP')),
-            serverTime: new Date().toISOString()
-        };
+        return { configured: !!(emailUser && hasEmailPass), passConfigured: hasEmailPass, serverTime: new Date().toISOString() };
     });
 
     // Invia email di test (solo Admin)
