@@ -17,7 +17,7 @@ import { getSessionToken, hasValidCsrf, isMutating } from './utils/session';
 
 const buildServer = async (): Promise<FastifyInstance> => {
     const server = Fastify({
-        logger: true,
+        logger: true, bodyLimit: 10*1024*1024, // PDF Gogò in base64
     });
 
     const allowedOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || 'https://pannello-admin-prenotazioni.vercel.app,http://localhost:5173').split(',').map((o) => o.trim()).filter(Boolean);
