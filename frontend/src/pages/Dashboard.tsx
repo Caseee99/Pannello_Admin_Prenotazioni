@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import AnalyticsChart from '../components/AnalyticsChart';
 import DistributionChart from '../components/DistributionChart';
+import ConfirmModal, { type ConfirmState, romeTime, routeLabel } from '../components/ConfirmModal';
 
 const STATUS_COLORS: Record<string, string> = {
     CONFIRMED: 'bg-amber-500 text-white border-amber-600 hover:bg-amber-500 hover:text-white',
@@ -30,15 +31,17 @@ export default function Dashboard() {
     const [selectedDate, setSelectedDate] = useState<Date>(new Date());
     const [allBookings, setAllBookings] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [drivers,setDrivers]=useState<any[]>([]); const [health,setHealth]=useState<any>(null); const [confirm,setConfirm]=useState<ConfirmState>(null);
 
     useEffect(() => {
         const fetchData = async () => {
             try {
                 if (allBookings.length === 0) setLoading(true);
-                const allRes = await api.get('/bookings');
-                if (allRes.data) {
-                    setAllBookings(allRes.data);
-                }
+                const [allRes,drvRes,healthRes]=await Promise.all([api.get('/bookings'),
+                  role==='agency'?Promise.resolve({data:[]}):api.get('/drivers').catch(()=>({data:[]})),
+                  role==='agency'?Promise.resolve({data:null}):api.get('/system/health').catch(()=>({data:null}))]);
+                if (allRes.data) setAllBookings(allRes.data);
+                setDrivers((drvRes.data||[]).filter((d:any)=>d.active)); setHealth(healthRes.data);
             } catch (e) {
                 console.error('Errore dashboard:', e);
             } finally {
@@ -85,6 +88,16 @@ export default function Dashboard() {
         return bDateStr === selDateStr;
     }).sort((a: any, b: any) => new Date(a.pickupAt).getTime() - new Date(b.pickupAt).getTime());
 
+    const reload=async()=>{const r=await api.get('/bookings');setAllBookings(r.data||[]);};
+    const assign=async(b:any,driverId:string)=>{try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});await reload();}catch(e:any){alert(e.response?.data?.error||'Errore assegnazione (possibile conflitto)');}};
+    const complete=(b:any)=>setConfirm({title:'Completa corsa',message:`Segnare completata la corsa di ${b.passengerName||''} alle ${romeTime(b.pickupAt)}?`,confirmLabel:'Completa',onConfirm:async()=>{await api.patch(`/bookings/${b.id}`,{status:'COMPLETED'});await reload();}});
+    const nextUnassigned=allBookings.filter((b:any)=>!b.driverId&&b.status==='CONFIRMED'&&new Date(b.pickupAt)>=new Date()).sort((a:any,b:any)=>new Date(a.pickupAt).getTime()-new Date(b.pickupAt).getTime()).slice(0,10);
+    const OpsRow=({b}:{b:any})=>(<div className="flex flex-wrap items-center gap-3 p-3 bg-gray-50 rounded-2xl">
+      <b className="text-[#11355a]">{new Date(b.pickupAt).toLocaleDateString('it-IT',{timeZone:'Europe/Rome'})} {romeTime(b.pickupAt)}</b>
+      <div className="flex-1 min-w-[180px]"><p className="font-bold text-sm">{b.passengerName||'—'} · {b.passengers} pax{b.externalRef?` · pr. ${b.externalRef}`:''}</p><p className="text-xs text-gray-500">{routeLabel(b)}</p></div>
+      {role!=='agency'&&b.status!=='CANCELLED'&&b.status!=='COMPLETED'&&<><select aria-label="Assegna autista" className="border rounded-xl p-2 text-sm bg-white" value={b.driverId||''} onChange={e=>assign(b,e.target.value)}><option value="">Da assegnare</option>{drivers.map((d:any)=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
+      {b.status==='ASSIGNED'&&<Button size="sm" className="rounded-xl bg-emerald-600 text-white" onClick={()=>complete(b)}>Completa</Button>}</>}
+    </div>);
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center h-64 space-y-4">
@@ -181,6 +194,23 @@ export default function Dashboard() {
                 </Card>
             </div>
 
+            {/* Home operativa */}
+            <div className="grid gap-6 lg:grid-cols-3">
+              <Card className="rounded-[2rem] border-0 shadow-xl bg-white lg:col-span-2"><CardContent className="p-6 space-y-3">
+                <h3 className="text-xl font-black">Prossime corse da assegnare</h3>
+                {nextUnassigned.length?nextUnassigned.map((b:any)=><OpsRow key={b.id} b={b}/>):<p className="text-gray-400">Nessuna corsa futura da assegnare 🎉</p>}
+              </CardContent></Card>
+              {role!=='agency'&&<Card className="rounded-[2rem] border-0 shadow-xl bg-white"><CardContent className="p-6 space-y-2 text-sm">
+                <h3 className="text-xl font-black">Salute sistema</h3>
+                {health?<>
+                  <p>Backend: <b className="text-emerald-600">{health.backend}</b> · Database: <b className={health.database==='OK'?'text-emerald-600':'text-red-600'}>{health.database}</b> ({health.databaseMs} ms)</p>
+                  <p>Push registrate: <b>{health.pushSubscriptions??'—'}</b> · Secret cron: <b>{health.cronSecretConfigured?'configurato':'mancante'}</b></p>
+                  <p>Alert imminenti: <b>{health.cron?.['cron-upcoming']?`${new Date(health.cron['cron-upcoming'].at).toLocaleString('it-IT')} (${health.cron['cron-upcoming'].detail||''})`:'nessun run noto da avvio backend'}</b></p>
+                  <p>Notifica mattina: <b>{health.cron?.['cron-morning']?new Date(health.cron['cron-morning'].at).toLocaleString('it-IT'):'nessun run noto da avvio backend'}</b></p>
+                  <p className="text-xs text-gray-400">Uptime backend {Math.floor((health.uptimeSeconds||0)/60)} min · audit recente {health.auditBuffered} eventi in memoria</p>
+                </>:<p className="text-gray-400">Health non disponibile</p>}
+              </CardContent></Card>}
+            </div>
             {/* Charts section */}
             <div className="grid gap-6 lg:grid-cols-2">
                 <Card className="rounded-[2rem] border-0 shadow-xl shadow-gray-200/50 bg-white overflow-hidden p-6">
@@ -310,6 +340,7 @@ export default function Dashboard() {
                     )}
                 </CardContent>
             </Card>
+            <ConfirmModal state={confirm} onClose={()=>setConfirm(null)}/>
         </div>
     );
 }

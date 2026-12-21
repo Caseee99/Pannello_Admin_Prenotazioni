@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { UserPlus, Settings, Users, Loader2 } from 'lucide-react';
 
 export default function Drivers() {
-    const [drivers, setDrivers] = useState<any[]>([]);
+    const [drivers, setDrivers] = useState<any[]>([]); const [todayAvail,setTodayAvail]=useState<Record<string,any>>({}); const [availDate,setAvailDate]=useState(()=>new Date().toLocaleDateString('en-CA',{timeZone:'Europe/Rome'}));
     const [loading, setLoading] = useState(true);
 
     const [showAddModal, setShowAddModal] = useState(false);
@@ -20,8 +20,9 @@ export default function Drivers() {
 
     const fetchDrivers = async () => {
         try {
-            const res = await api.get('/drivers');
+            const [res,av] = await Promise.all([api.get('/drivers'),api.get(`/drivers/availability?date=${availDate}`).catch(()=>({data:{drivers:[]}}))]);
             setDrivers(res.data);
+            const map:Record<string,any>={}; (av.data.drivers||[]).forEach((d:any)=>map[d.id]=d); setTodayAvail(map);
         } catch (err) {
             console.error(err);
         } finally {
@@ -30,18 +31,8 @@ export default function Drivers() {
     };
 
     useEffect(() => {
-        async function fetchDrivers() {
-            try {
-                const res = await api.get('/drivers');
-                setDrivers(res.data);
-            } catch (err) {
-                console.error(err);
-            } finally {
-                setLoading(false);
-            }
-        }
-        fetchDrivers();
-    }, []);
+fetchDrivers();
+    }, [availDate]);
 
     const handleAddDriver = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -103,6 +94,7 @@ export default function Drivers() {
                     <h2 className="text-xl font-semibold text-gray-900 flex items-center">
                         <Users className="mr-2 h-5 w-5 text-primary" /> Autisti
                     </h2>
+                    <input type="date" aria-label="Data disponibilità" className="border rounded-lg p-2 text-sm" value={availDate} onChange={e=>setAvailDate(e.target.value)}/>
                     <Button onClick={() => setShowAddModal(true)} className="bg-[#11355a] hover:bg-[#11355a]/90 text-white rounded-lg">
                         <UserPlus className="mr-2 h-4 w-4" /> Aggiungi autista
                     </Button>
@@ -150,6 +142,7 @@ export default function Drivers() {
                                                 </div>
                                             </td>
                                             <td className="px-6 py-5">
+                                                {(()=>{const t=todayAvail[driver.id]; return <p className="text-xs font-bold mb-2">{!t||t.availableToday===null?<span className="text-gray-400">Disponibilità non impostata</span>:t.availableToday?<span className="text-emerald-600">Disponibile</span>:<span className="text-red-500">Non disponibile</span>}{t?` · ${t.ridesToday} corse${t.nextRide?' · prossima '+new Date(t.nextRide.pickupAt).toLocaleTimeString('it-IT',{timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit'}):''}`:''}</p>;})()}
                                                 <div className="flex flex-wrap gap-1" onClick={() => {
                                                     setAvailabilityData({ mon: avail.mon, tue: avail.tue, wed: avail.wed, thu: avail.thu, fri: avail.fri, sat: avail.sat, sun: avail.sun });
                                                     setEditingAvailability(driver);
@@ -158,7 +151,7 @@ export default function Drivers() {
                                                         const mapKey = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'][idx];
                                                         const isAvail = avail[mapKey];
                                                         return (
-                                                            <div key={idx} className={`px-2 py-1 text-[10px] rounded cursor-pointer transition-colors ${isAvail ? 'bg-[#11355a] text-white font-medium' : 'bg-gray-100 text-gray-400'}`}>
+                                                            <div key={idx} className={`px-2 py-1 text-[10px] rounded cursor-pointer transition-colors ${!(driver.availabilities&&driver.availabilities.length) ? 'bg-white border border-dashed border-gray-300 text-gray-400' : isAvail ? 'bg-[#11355a] text-white font-medium' : 'bg-gray-100 text-gray-400'}`}>
                                                                 {day}
                                                             </div>
                                                         )

@@ -9,6 +9,7 @@ import {
 } from '../services/pushNotificationService';
 import { z } from 'zod';
 import { timingSafeEqual } from 'crypto';
+import { recordCronRun } from '../services/auditService';
 const requireAdmin=(request:any,reply:any)=>{const u=request.user as any; if(!u||u.role!=='admin'){reply.code(403).send({error:'Forbidden'});return false;} return true;};
 const validCronSecret=(provided:string)=>{const expected=(process.env.CRON_SECRET||'').trim(); if(!expected||!provided) return false; const a=Buffer.from(provided),b=Buffer.from(expected); return a.length===b.length && timingSafeEqual(a,b);};
 
@@ -167,7 +168,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
 
       try {
         console.log('[PushRoutes] Esecuzione cron-morning avviata da cron esterno...');
-        const result = await sendDailyMorningDigest();
+        const result = await sendDailyMorningDigest(); recordCronRun('cron-morning',true,`${result.successCount} inviate`);
         return reply.send({
           success: true,
           message: `Cron notifica mattino eseguito (${result.successCount} notifiche inviate)`,
@@ -199,7 +200,7 @@ export async function pushRoutes(fastify: FastifyInstance) {
 
       try {
         console.log('[PushRoutes] Esecuzione cron-upcoming avviata da cron esterno...');
-        const result = await sendUpcomingBookingAlerts();
+        const result = await sendUpcomingBookingAlerts(); recordCronRun('cron-upcoming',true,`${result.notified} alert`);
         return reply.send({
           success: true,
           message: result.notified > 0
