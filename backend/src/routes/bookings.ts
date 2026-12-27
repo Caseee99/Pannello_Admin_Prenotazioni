@@ -8,6 +8,9 @@ import { parseGogoText, extractPdfText, tariffForPassengers } from '../services/
 import crypto from 'crypto';
 
 const TIMEZONE = 'Europe/Rome';
+// Ripristino annullata: unica transizione consentita, torna Da assegnare senza autista.
+export const canRestoreBooking=(status:string)=>status==='CANCELLED';
+export const restoreBookingData=()=>({status:'CONFIRMED',driverId:null,driverNotified:false});
 const digits=(v:any)=>String(v||'').replace(/\D/g,'');
 async function driverConflicts(driverId:string,pickup:Date,passengers:number,excludeId?:string){
   const driver=await prisma.driver.findUnique({where:{id:driverId}});
@@ -218,7 +221,7 @@ where.OR = searchWhere(passengerName);
         const user=request.user as any; if(user?.role!=='admin') return reply.code(403).send({error:'Solo admin'});
         const { ids, action, driverId, forceConflict } = request.body as any;
         if(!Array.isArray(ids)||!ids.length||ids.length>100) return reply.code(400).send({error:'Seleziona da 1 a 100 prenotazioni'});
-        if(!['assign','unassign','complete','cancel'].includes(action)) return reply.code(400).send({error:'Azione bulk non valida'});
+        if(!['assign','unassign','complete','cancel','restore'].includes(action)) return reply.code(400).send({error:'Azione bulk non valida'});
         if(action==='assign'&&!driverId) return reply.code(400).send({error:'Autista mancante'});
         const bookings=await prisma.booking.findMany({where:{id:{in:ids}}});
         const byId=new Map(bookings.map((b:any)=>[b.id,b]));
@@ -228,7 +231,8 @@ where.OR = searchWhere(passengerName);
         for(const id of ids){
             const b:any=byId.get(id);
             if(!b){ skipped.push({id,reason:'Non trovata'}); continue; }
-            if(b.status==='CANCELLED'&&action!=='cancel'){ skipped.push({id,reason:'Già annullata'}); continue; }
+            if(b.status==='CANCELLED'&&action!=='cancel'&&action!=='restore'){ skipped.push({id,reason:'Già annullata'}); continue; }
+            if(action==='restore'&&!canRestoreBooking(b.status)){ skipped.push({id,reason:'Ripristinabile solo se annullata'}); continue; }
             if(action==='complete'&&b.status!=='ASSIGNED'){ skipped.push({id,reason:'Completabile solo se assegnata'}); continue; }
             if(action==='cancel'&&b.status==='COMPLETED'){ skipped.push({id,reason:'Già completata'}); continue; }
             if(action==='assign'&&!forceConflict){
@@ -238,7 +242,7 @@ where.OR = searchWhere(passengerName);
             }
             const data:any = action==='assign' ? {driverId,status:'ASSIGNED',driverNotified:false}
                 : action==='unassign' ? {driverId:null,status:b.status==='ASSIGNED'?'CONFIRMED':b.status,driverNotified:false}
-                : action==='complete' ? {status:'COMPLETED'} : {status:'CANCELLED'};
+                : action==='complete' ? {status:'COMPLETED'} : action==='restore' ? restoreBookingData() : {status:'CANCELLED'};
             const row=await prisma.booking.update({where:{id},data,include:{origin:true,destination:true,driver:true}});
             updated.push(row); if(action==='assign') assignedInBatch.push(row);
         }
@@ -458,6 +462,23 @@ where.OR = searchWhere(passengerName);
 
 
 
+        return booking;
+    });
+
+    // Ripristina una prenotazione annullata (solo admin): torna Da assegnare,
+    // senza autista, preservando orari, prezzo, note e tutti gli altri dati.
+    fastify.post('/:id/restore', async (request, reply) => {
+        const { id } = request.params as any;
+        const user = request.user as any;
+        if (user?.role !== 'admin') return reply.code(403).send({ error: 'Solo admin' });
+        const existing = await prisma.booking.findUnique({ where: { id }, select: { status: true } });
+        if (!existing) return reply.code(404).send({ error: 'Prenotazione non trovata' });
+        if (!canRestoreBooking(existing.status)) return reply.code(409).send({ error: 'Ripristinabile solo se annullata' });
+        const booking = await prisma.booking.update({
+            where: { id },
+            data: restoreBookingData(),
+            include: { origin: true, destination: true, driver: true }
+        });
         return booking;
     });
 

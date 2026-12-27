@@ -36,6 +36,7 @@ export default function CalendarView(){
  const move=(n:number)=>setAnchor(d=>view==='month'?new Date(d.getFullYear(),d.getMonth()+n,1):addDays(d,view==='week'?7*n:n));
  const assign=async(b:any,driverId:string)=>{try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});await load();}catch(e:any){alert(e.response?.data?.error||'Errore assegnazione (possibile conflitto autista)');}};
  const complete=(b:any)=>setConfirm({title:'Completa corsa',message:`Segnare come completata la corsa di ${b.passengerName||''} alle ${romeTime(b.pickupAt)}?`,confirmLabel:'Completa',onConfirm:async()=>{await api.patch(`/bookings/${b.id}`,{status:'COMPLETED'});await load();}});
+ const restore=(b:any)=>setConfirm({title:'Ripristina prenotazione',message:`Ripristinare la corsa annullata di ${b.passengerName||''} alle ${romeTime(b.pickupAt)}? Tornerà in Da assegnare, senza autista.`,confirmLabel:'Ripristina',onConfirm:async()=>{try{await api.post(`/bookings/${b.id}/restore`);await load();}catch(e:any){alert(e.response?.data?.error||'Errore nel ripristino');}}});
  const title=view==='month'?anchor.toLocaleDateString('it-IT',{month:'long',year:'numeric'})
    :view==='week'?`Settimana ${monday(anchor).toLocaleDateString('it-IT')} – ${addDays(monday(anchor),6).toLocaleDateString('it-IT')}`
    :anchor.toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'});
@@ -74,6 +75,7 @@ export default function CalendarView(){
             <p className="text-xs text-gray-500 truncate">{routeLabel(b)}</p>
           </div>
           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${COLORS[b.status]||'bg-gray-100'}`}>{STATUS_LABELS[b.status]||b.status}</span>
+          {isAdmin&&b.status==='CANCELLED'&&<button onClick={()=>restore(b)} className="px-2 py-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-lg shrink-0">Ripristina</button>}
           {isAdmin&&b.status!=='CANCELLED'&&b.status!=='COMPLETED'&&<>
             <select aria-label="Assegna autista" className="border rounded-lg text-xs p-1.5 bg-white max-w-[130px]" value={b.driverId||''} onChange={e=>assign(b,e.target.value)}>
               <option value="">Da assegnare</option>{drivers.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
