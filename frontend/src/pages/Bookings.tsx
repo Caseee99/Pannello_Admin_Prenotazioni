@@ -508,8 +508,10 @@ Facci sapere se è tutto confermato, grazie!`;
 
     const cancelBooking = (id: string) => setConfirm({title:'Annulla prenotazione',message:'Annullare questa prenotazione? Resterà visibile come annullata.',confirmLabel:'Annulla corsa',danger:true,onConfirm:async()=>{
         try{await api.delete(`/bookings/${id}`);fetchData();}catch{alert('Errore nella cancellazione');}}});
+    const restoreBooking = (id: string) => setConfirm({title:'Ripristina prenotazione',message:'Ripristinare questa corsa annullata? Tornerà in Da assegnare, senza autista, con gli stessi orari e dati.',confirmLabel:'Ripristina',onConfirm:async()=>{
+        try{await api.post(`/bookings/${id}/restore`);fetchData(true);}catch(e:any){alert(e.response?.data?.error||'Errore nel ripristino');}}});
     const bulkAction=(action:string)=>{
-        const labels:any={assign:'assegnare',unassign:'rimuovere l\'autista da',complete:'completare',cancel:'annullare'};
+        const labels:any={assign:'assegnare',unassign:'rimuovere l\'autista da',complete:'completare',cancel:'annullare',restore:'ripristinare'};
         if(action==='assign'&&!bulkDriverId){alert('Seleziona un autista per l\'azione bulk');return;}
         setConfirm({title:'Azione su più corse',message:`Vuoi ${labels[action]} ${selectedIds.length} corse selezionate? Le righe in conflitto o non valide verranno saltate e segnalate.`,confirmLabel:'Esegui',danger:action==='cancel',onConfirm:async()=>{
           try{const r=await api.post('/bookings/bulk',{ids:selectedIds,action,driverId:bulkDriverId||undefined});
@@ -999,6 +1001,7 @@ Facci sapere se è tutto confermato, grazie!`;
                     <Button size="sm" variant="outline" className="rounded-xl" onClick={()=>bulkAction('unassign')}>Rimuovi autista</Button>
                     <Button size="sm" className="bg-emerald-600 text-white rounded-xl" onClick={()=>bulkAction('complete')}>Completa</Button>
                     <Button size="sm" className="bg-red-600 text-white rounded-xl" onClick={()=>bulkAction('cancel')}>Annulla</Button>
+                    <Button size="sm" className="bg-amber-500 text-white rounded-xl" onClick={()=>bulkAction('restore')}>Ripristina</Button>
                     <button className="text-xs underline" onClick={()=>setSelectedIds([])}>Deseleziona</button>
                 </div>}
                 <div className="rounded-xl border border-gray-100 shadow-sm bg-white overflow-hidden">
@@ -1179,6 +1182,11 @@ Facci sapere se è tutto confermato, grazie!`;
                                                                 <X className="h-4 w-4" />
                                                             </button>
                                                         )}
+                                                        {!isAgency && b.status === 'CANCELLED' && (
+                                                            <button onClick={() => restoreBooking(b.id)} className="px-2 py-1 text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:bg-amber-50 rounded-lg transition-all" title="Ripristina in Da assegnare">
+                                                                Ripristina
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>
@@ -1271,6 +1279,11 @@ Facci sapere se è tutto confermato, grazie!`;
                                                     {b.status !== 'CANCELLED' && b.status !== 'COMPLETED' && (
                                                         <button onClick={() => cancelBooking(b.id)} title="Annulla Prenotazione" className="p-2 bg-red-50 text-red-400 rounded-lg hover:bg-red-100 transition-all">
                                                             <X className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    )}
+                                                    {!isAgency && b.status === 'CANCELLED' && (
+                                                        <button onClick={() => restoreBooking(b.id)} title="Ripristina in Da assegnare" className="px-2 py-1 text-[11px] font-bold bg-amber-50 text-amber-700 rounded-lg hover:bg-amber-100 transition-all">
+                                                            Ripristina
                                                         </button>
                                                     )}
                                                 </div>
@@ -1745,6 +1758,18 @@ Facci sapere se è tutto confermato, grazie!`;
                         </div>
                         <div className="p-4 sm:p-6 border-t border-gray-100 flex flex-col sm:flex-row justify-between items-center gap-3 bg-gray-50/50 flex-shrink-0">
                             <div>
+                                {!isAgency && selectedBooking.status === 'CANCELLED' && (
+                                    <Button
+                                        onClick={() => {
+                                            restoreBooking(selectedBooking.id);
+                                            setShowDetailModal(false);
+                                        }}
+                                        variant="outline"
+                                        className="border-amber-300 text-amber-700 rounded-xl h-10 px-5 font-bold hover:bg-amber-50 w-full sm:w-auto"
+                                    >
+                                        Ripristina in Da assegnare
+                                    </Button>
+                                )}
                                 {selectedBooking.status !== 'CANCELLED' && selectedBooking.status !== 'COMPLETED' && (
                                     <Button
                                         onClick={() => {
