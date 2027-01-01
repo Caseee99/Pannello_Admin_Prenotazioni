@@ -1038,7 +1038,7 @@ Facci sapere se è tutto confermato, grazie!`;
                     <b className="text-sm">{selectedIds.length} selezionate</b>
                     <select aria-label="Autista bulk" className="text-gray-900 rounded-xl p-2 text-sm" value={bulkDriverId} onChange={e=>setBulkDriverId(e.target.value)}><option value="">Scegli autista</option>{drivers.map((d:any)=><option key={d.id} value={d.id}>{d.name}</option>)}</select>
                     <Button size="sm" className="bg-white text-[#11355a] rounded-xl" onClick={()=>bulkAction('assign')}>Assegna</Button>
-                    <Button size="sm" variant="outline" className="rounded-xl" onClick={()=>bulkAction('unassign')}>Rimuovi autista</Button>
+                    <Button size="sm" variant="outline" className="bg-white text-[#11355a] border-transparent rounded-xl hover:bg-gray-100 hover:text-[#11355a]" onClick={()=>bulkAction('unassign')}>Rimuovi autista</Button>
                     <Button size="sm" className="bg-emerald-600 text-white rounded-xl" onClick={()=>bulkAction('complete')}>Completa</Button>
                     <Button size="sm" className="bg-red-600 text-white rounded-xl" onClick={()=>bulkAction('cancel')}>Annulla</Button>
                     <Button size="sm" className="bg-amber-500 text-white rounded-xl" onClick={()=>bulkAction('restore')}>Ripristina</Button>
