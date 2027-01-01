@@ -4,6 +4,7 @@ import api from '../lib/api';
 import { X, Car, Plus, Edit2, Info, Search, Loader2, FileDown, Download, CheckSquare, Square, ChevronLeft, ChevronRight, Users, TrendingUp, Euro, AlertTriangle, Send, ChevronDown, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import ConfirmModal, { type ConfirmState } from '../components/ConfirmModal';
+import { conflictReasons, errorMessage, isDriverConflict, skippedLabel } from '../lib/conflict';
 
 const COUNTRY_CODES = [
     { code: '+39', name: 'Italia', flag: '🇮🇹' },
@@ -382,33 +383,47 @@ export default function Bookings() {
                 destinationId: formData.destinationId === 'OTHER' ? null : (formData.destinationId || null),
             };
 
-            if (editingBooking) {
-                await api.patch(`/bookings/${editingBooking.id}`, payload);
-            } else {
-                await api.post('/bookings', payload);
-
-                if (formData.isRoundTrip && formData.returnDate && formData.returnTime) {
-                    const returnAt = `${formData.returnDate}T${formData.returnTime}:00`;
-                    const returnPayload = {
-                        ...payload,
-                        pickupAt: returnAt,
-                        originId: payload.destinationId,
-                        destinationId: payload.originId,
-                        originRaw: payload.destinationRaw,
-                        destinationRaw: payload.originRaw,
-                        isRoundTrip: false,
-                        notes: `[RITORNO] ${payload.notes || ''}`.trim()
-                    };
-                    await api.post('/bookings', returnPayload);
+            let stage: string = 'main';
+            const doSave = async (forceConflict: boolean, onlyReturn = false) => {
+                if (editingBooking) {
+                    await api.patch(`/bookings/${editingBooking.id}`, { ...payload, forceConflict });
+                } else {
+                    if (!onlyReturn) await api.post('/bookings', { ...payload, forceConflict });
+                    if (formData.isRoundTrip && formData.returnDate && formData.returnTime) {
+                        stage = 'return';
+                        const returnAt = `${formData.returnDate}T${formData.returnTime}:00`;
+                        const returnPayload = {
+                            ...payload,
+                            pickupAt: returnAt,
+                            originId: payload.destinationId,
+                            destinationId: payload.originId,
+                            originRaw: payload.destinationRaw,
+                            destinationRaw: payload.originRaw,
+                            isRoundTrip: false,
+                            notes: `[RITORNO] ${payload.notes || ''}`.trim()
+                        };
+                        await api.post('/bookings', { ...returnPayload, forceConflict });
+                    }
+                }
+                setShowAddModal(false);
+                fetchData();
+            };
+            try {
+                await doSave(false);
+            } catch (e: any) {
+                if (isDriverConflict(e)) {
+                    const onlyReturn = stage === 'return';
+                    setConfirm({ title: 'Conflitto assegnazione', message: `${conflictReasons(e).map(r => '• ' + r).join('\n')}\n\nSalvare comunque forzando il conflitto?`, confirmLabel: 'Salva comunque', onConfirm: async () => {
+                        try { await doSave(true, onlyReturn); }
+                        catch (e2: any) { alert(`Errore nel salvataggio della prenotazione: ${errorMessage(e2, 'Errore sconosciuto')}`); }
+                    } });
+                } else {
+                    alert(`Errore nel salvataggio della prenotazione: ${errorMessage(e, 'Errore sconosciuto')}`);
                 }
             }
-
-            setShowAddModal(false);
-            fetchData();
         } catch (e: any) {
             console.error(e);
-            const errorMsg = e.response?.data?.message || e.message || 'Errore sconosciuto';
-            alert(`Errore nel salvataggio della prenotazione: ${errorMsg}`);
+            alert(`Errore nel salvataggio della prenotazione: ${errorMessage(e, 'Errore sconosciuto')}`);
         }
     };
 
@@ -510,14 +525,39 @@ Facci sapere se è tutto confermato, grazie!`;
         try{await api.delete(`/bookings/${id}`);fetchData();}catch{alert('Errore nella cancellazione');}}});
     const restoreBooking = (id: string) => setConfirm({title:'Ripristina prenotazione',message:'Ripristinare questa corsa annullata? Tornerà in Da assegnare, senza autista, con gli stessi orari e dati.',confirmLabel:'Ripristina',onConfirm:async()=>{
         try{await api.post(`/bookings/${id}/restore`);fetchData(true);}catch(e:any){alert(e.response?.data?.error||'Errore nel ripristino');}}});
+    const assignDriver=async(b:any,driverId:string)=>{
+        const selectedDriver=drivers.find((d:any)=>d.id===driverId);
+        setBookings((prev:any[])=>prev.map((book:any)=>book.id===b.id?{...book,driverId:driverId||null,driver:selectedDriver||null,status:driverId?'ASSIGNED':'CONFIRMED'}:book));
+        try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});fetchData(true);}
+        catch(e:any){fetchData(true);
+          if(isDriverConflict(e)&&driverId){
+            setConfirm({title:'Conflitto assegnazione',message:`${b.passengerName||'Corsa'}:\n${conflictReasons(e).map(r=>'• '+r).join('\n')}\n\nAssegnare comunque a ${selectedDriver?.name||'questo autista'}?`,confirmLabel:'Assegna comunque',onConfirm:async()=>{
+              try{await api.patch(`/bookings/${b.id}`,{driverId,forceConflict:true});fetchData(true);}
+              catch(e2:any){alert(errorMessage(e2,'Errore assegnazione'));fetchData(true);}}});
+          }else alert(errorMessage(e,'Errore assegnazione'));
+        }
+    };
     const bulkAction=(action:string)=>{
         const labels:any={assign:'assegnare',unassign:'rimuovere l\'autista da',complete:'completare',cancel:'annullare',restore:'ripristinare'};
         if(action==='assign'&&!bulkDriverId){alert('Seleziona un autista per l\'azione bulk');return;}
-        setConfirm({title:'Azione su più corse',message:`Vuoi ${labels[action]} ${selectedIds.length} corse selezionate? Le righe in conflitto o non valide verranno saltate e segnalate.`,confirmLabel:'Esegui',danger:action==='cancel',onConfirm:async()=>{
+        setConfirm({title:'Azione su più corse',message:`Vuoi ${labels[action]} ${selectedIds.length} corse selezionate? Le righe in conflitto verranno segnalate con il motivo e potrai confermare l'assegnazione forzata.`,confirmLabel:'Esegui',danger:action==='cancel',onConfirm:async()=>{
           try{const r=await api.post('/bookings/bulk',{ids:selectedIds,action,driverId:bulkDriverId||undefined});
-            alert(`Bulk: ${r.data.updatedCount} aggiornate, ${r.data.skippedCount} saltate${r.data.skipped?.length?' ('+r.data.skipped.map((x:any)=>x.reason).join('; ')+')':''}`);
-            setSelectedIds([]);fetchData(true);
-          }catch(e:any){alert(e.response?.data?.error||'Errore azione bulk');}}});
+            const skipped=r.data.skipped||[];
+            const conflictSkipped=action==='assign'?skipped.filter((x:any)=>x.conflicts?.length):[];
+            const otherSkipped=skipped.filter((x:any)=>!conflictSkipped.includes(x));
+            fetchData(true);
+            if(conflictSkipped.length){
+              // setTimeout: la modale corrente si chiude dopo onConfirm, poi apriamo quella di override.
+              setTimeout(()=>setConfirm({title:'Conflitti in assegnazione bulk',message:`${r.data.updatedCount} aggiornate.${otherSkipped.length?'\nSaltate:\n'+otherSkipped.map((x:any)=>'• '+skippedLabel(x)).join('\n'):''}\n\nIn conflitto (${conflictSkipped.length}):\n${conflictSkipped.map((x:any)=>'• '+skippedLabel(x)).join('\n')}\n\nAssegnare comunque queste corse all'autista selezionato?`,confirmLabel:'Assegna comunque',onConfirm:async()=>{
+                try{const r2=await api.post('/bookings/bulk',{ids:conflictSkipped.map((x:any)=>x.id),action:'assign',driverId:bulkDriverId,forceConflict:true});
+                  alert(`Bulk forzata: ${r2.data.updatedCount} aggiornate, ${r2.data.skippedCount} saltate${r2.data.skipped?.length?'\n'+r2.data.skipped.map((x:any)=>'• '+skippedLabel(x)).join('\n'):''}`);
+                  setSelectedIds([]);fetchData(true);
+                }catch(e2:any){alert(errorMessage(e2,'Errore azione bulk'));fetchData(true);}}}),0);
+            }else{
+              alert(`Bulk: ${r.data.updatedCount} aggiornate, ${r.data.skippedCount} saltate${skipped.length?'\n'+skipped.map((x:any)=>'• '+skippedLabel(x)).join('\n'):''}`);
+              setSelectedIds([]);
+            }
+          }catch(e:any){alert(errorMessage(e,'Errore azione bulk'));}}});
     };
 
     const handleExport = async (format: 'excel' | 'pdf') => {
@@ -1122,19 +1162,7 @@ Facci sapere se è tutto confermato, grazie!`;
                                                                             : 'bg-amber-50 text-amber-800 border-dashed border-amber-300 hover:bg-amber-100'
                                                                         }`}
                                                                     value={b.driverId || ''}
-                                                                    onChange={async (e) => {
-                                                                        const driverId = e.target.value;
-                                                                        const selectedDriver = drivers.find(d => d.id === driverId);
-                                                                        setBookings(prev => prev.map(book =>
-                                                                            book.id === b.id ? { ...book, driverId, driver: selectedDriver, status: driverId ? 'ASSIGNED' : 'CONFIRMED' } : book
-                                                                        ));
-                                                                        try {
-                                                                            await api.patch(`/bookings/${b.id}`, { driverId: driverId || null });
-                                                                            fetchData(true);
-                                                                        } catch (err) {
-                                                                            fetchData();
-                                                                        }
-                                                                    }}
+                                                                    onChange={(e) => assignDriver(b, e.target.value)}
                                                                 >
                                                                     <option value="">{b.driver ? 'Rimuovi autista' : '+ Assegna'}</option>
                                                                     {drivers.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -1293,20 +1321,7 @@ Facci sapere se è tutto confermato, grazie!`;
                                                         title="Assegna Autista (Mobile)"
                                                         className="bg-[#11355a] text-white rounded-lg h-8 px-3 text-[10px] font-black outline-none border-none appearance-none"
                                                         value=""
-                                                        onChange={async (e) => {
-                                                            const driverId = e.target.value;
-                                                            if (!driverId) return;
-                                                            const selectedDriver = drivers.find(d => d.id === driverId);
-                                                            setBookings(prev => prev.map(book =>
-                                                                book.id === b.id ? { ...book, driverId, driver: selectedDriver, status: 'ASSIGNED' } : book
-                                                            ));
-                                                            try {
-                                                                await api.patch(`/bookings/${b.id}`, { driverId });
-                                                                fetchData(true);
-                                                            } catch (err) {
-                                                                fetchData();
-                                                            }
-                                                        }}
+                                                        onChange={(e) => { if (e.target.value) assignDriver(b, e.target.value); }}
                                                     >
                                                         <option value="" disabled>Assegna</option>
                                                         {drivers.map(d => <option key={d.id} value={d.id} className="text-gray-900 bg-white">{d.name}</option>)}

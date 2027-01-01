@@ -11,6 +11,11 @@ const TIMEZONE = 'Europe/Rome';
 // Ripristino annullata: unica transizione consentita, torna Da assegnare senza autista.
 export const canRestoreBooking=(status:string)=>status==='CANCELLED';
 export const restoreBookingData=()=>({status:'CONFIRMED',driverId:null,driverNotified:false});
+// Override conflitti: solo admin e solo con forceConflict esplicito (conferma in UI).
+export const canForceConflict=(role:any,force:any)=>role==='admin'&&force===true;
+export const conflictMessages=(conflicts:any[])=>conflicts.map((c:any)=>c.message).filter(Boolean);
+export const driverConflictBody=(conflicts:any[],role:any)=>({error:`Conflitto autista/capacità: ${conflictMessages(conflicts).join('; ')}`,code:'DRIVER_CONFLICT',conflicts,canForce:role==='admin'});
+export const conflictSkippedEntry=(booking:any,conflicts:any[])=>({id:booking.id,passengerName:booking.passengerName,pickupAt:booking.pickupAt,passengers:booking.passengers,reason:`Conflitto autista/capacità: ${conflictMessages(conflicts).join('; ')}`,conflicts});
 const digits=(v:any)=>String(v||'').replace(/\D/g,'');
 async function driverConflicts(driverId:string,pickup:Date,passengers:number,excludeId?:string){
   const driver=await prisma.driver.findUnique({where:{id:driverId}});
@@ -19,7 +24,7 @@ async function driverConflicts(driverId:string,pickup:Date,passengers:number,exc
     ...(excludeId?{id:{not:excludeId}}:{})},select:{id:true,pickupAt:true,passengerName:true,passengers:true}});
   const conflicts:any[]=[];
   if(driver&&passengers>(driver.seats||4)) conflicts.push({type:'CAPACITY',message:`${passengers} passeggeri oltre i ${driver.seats} posti dell'autista`});
-  for(const b of nearby) conflicts.push({type:'DRIVER_OVERLAP',bookingId:b.id,pickupAt:b.pickupAt,passengerName:b.passengerName,message:'Autista già impegnato entro 60 minuti'});
+  for(const b of nearby) conflicts.push({type:'DRIVER_OVERLAP',bookingId:b.id,pickupAt:b.pickupAt,passengerName:b.passengerName,message:`Autista già impegnato entro 60 minuti: ${b.passengerName||'altra corsa'} alle ${new Date(b.pickupAt).toLocaleString('it-IT',{timeZone:TIMEZONE,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`});
   return conflicts;
 }
 function searchWhere(q:string){
@@ -231,14 +236,15 @@ where.OR = searchWhere(passengerName);
         for(const id of ids){
             const b:any=byId.get(id);
             if(!b){ skipped.push({id,reason:'Non trovata'}); continue; }
-            if(b.status==='CANCELLED'&&action!=='cancel'&&action!=='restore'){ skipped.push({id,reason:'Già annullata'}); continue; }
-            if(action==='restore'&&!canRestoreBooking(b.status)){ skipped.push({id,reason:'Ripristinabile solo se annullata'}); continue; }
-            if(action==='complete'&&b.status!=='ASSIGNED'){ skipped.push({id,reason:'Completabile solo se assegnata'}); continue; }
-            if(action==='cancel'&&b.status==='COMPLETED'){ skipped.push({id,reason:'Già completata'}); continue; }
-            if(action==='assign'&&!forceConflict){
+            if(b.status==='CANCELLED'&&action!=='cancel'&&action!=='restore'){ skipped.push({id,passengerName:b.passengerName,pickupAt:b.pickupAt,reason:'Già annullata'}); continue; }
+            if(action==='restore'&&!canRestoreBooking(b.status)){ skipped.push({id,passengerName:b.passengerName,pickupAt:b.pickupAt,reason:'Ripristinabile solo se annullata'}); continue; }
+            if(action==='complete'&&b.status!=='ASSIGNED'){ skipped.push({id,passengerName:b.passengerName,pickupAt:b.pickupAt,reason:'Completabile solo se assegnata'}); continue; }
+            if(action==='cancel'&&b.status==='COMPLETED'){ skipped.push({id,passengerName:b.passengerName,pickupAt:b.pickupAt,reason:'Già completata'}); continue; }
+            if(action==='assign'&&!canForceConflict(user?.role,forceConflict)){
                 const conflicts=await driverConflicts(driverId,b.pickupAt,b.passengers,id);
-                const batchConflict=assignedInBatch.some((x:any)=>Math.abs(new Date(x.pickupAt).getTime()-new Date(b.pickupAt).getTime())<=60*60000);
-                if(conflicts.length||batchConflict){ skipped.push({id,reason:batchConflict?'Conflitto con altra corsa selezionata entro 60 minuti':'Conflitto autista/capacità',conflicts}); continue; }
+                const batch=assignedInBatch.find((x:any)=>Math.abs(new Date(x.pickupAt).getTime()-new Date(b.pickupAt).getTime())<=60*60000);
+                if(batch) conflicts.push({type:'BATCH_OVERLAP',bookingId:batch.id,pickupAt:batch.pickupAt,passengerName:batch.passengerName,message:`Conflitto con altra corsa selezionata entro 60 minuti: ${batch.passengerName||'altra corsa'} alle ${new Date(batch.pickupAt).toLocaleString('it-IT',{timeZone:TIMEZONE,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`});
+                if(conflicts.length){ skipped.push(conflictSkippedEntry(b,conflicts)); continue; }
             }
             const data:any = action==='assign' ? {driverId,status:'ASSIGNED',driverNotified:false}
                 : action==='unassign' ? {driverId:null,status:b.status==='ASSIGNED'?'CONFIRMED':b.status,driverNotified:false}
@@ -336,9 +342,9 @@ where.OR = searchWhere(passengerName);
             }
         }
 
-        if(driverId && user?.role!=='agency' && !forceConflict){
+        if(driverId && user?.role!=='agency' && !canForceConflict(user?.role,forceConflict)){
             const conflicts=await driverConflicts(driverId,fromZonedTime(pickupAt,TIMEZONE),Number(passengers));
-            if(conflicts.length) return reply.code(409).send({error:'Conflitto autista/capacità',conflicts});
+            if(conflicts.length) return reply.code(409).send(driverConflictBody(conflicts,user?.role));
         }
         const booking = await prisma.booking.create({
             data: {
@@ -445,13 +451,13 @@ where.OR = searchWhere(passengerName);
             delete data.agency; delete data.agencyId;
         }
 
-        if(user?.role!=='agency' && !forceConflict && (driverId!==undefined||pickupAt||passengers!==undefined)){
+        if(user?.role!=='agency' && !canForceConflict(user?.role,forceConflict) && (driverId!==undefined||pickupAt||passengers!==undefined)){
             const existing=await prisma.booking.findUnique({where:{id}});
             const effDriver=driverId!==undefined?driverId:existing?.driverId;
             if(existing&&effDriver){
                 const conflicts=await driverConflicts(effDriver,pickupAt?fromZonedTime(pickupAt,TIMEZONE):existing.pickupAt,
                     passengers!==undefined?Number(passengers):existing.passengers,id);
-                if(conflicts.length) return reply.code(409).send({error:'Conflitto autista/capacità',conflicts});
+                if(conflicts.length) return reply.code(409).send(driverConflictBody(conflicts,user?.role));
             }
         }
         const booking = await prisma.booking.update({

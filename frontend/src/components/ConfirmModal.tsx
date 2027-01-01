@@ -6,7 +6,7 @@ export default function ConfirmModal({ state, onClose }: { state: ConfirmState; 
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
       <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-4">
         <h3 className="text-lg font-black text-gray-900">{state.title}</h3>
-        <p className="text-sm text-gray-600">{state.message}</p>
+        <p className="text-sm text-gray-600 whitespace-pre-line break-words max-h-[50vh] overflow-y-auto">{state.message}</p>
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="outline" onClick={onClose} className="rounded-xl">Annulla</Button>
           <Button onClick={async () => { await state.onConfirm(); onClose(); }}
