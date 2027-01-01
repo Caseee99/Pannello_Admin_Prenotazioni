@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import AnalyticsChart from '../components/AnalyticsChart';
 import DistributionChart from '../components/DistributionChart';
+import { conflictReasons, errorMessage, isDriverConflict } from '../lib/conflict';
 import ConfirmModal, { type ConfirmState, romeTime, routeLabel } from '../components/ConfirmModal';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -89,7 +90,7 @@ export default function Dashboard() {
     }).sort((a: any, b: any) => new Date(a.pickupAt).getTime() - new Date(b.pickupAt).getTime());
 
     const reload=async()=>{const r=await api.get('/bookings');setAllBookings(r.data||[]);};
-    const assign=async(b:any,driverId:string)=>{try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});await reload();}catch(e:any){alert(e.response?.data?.error||'Errore assegnazione (possibile conflitto)');}};
+    const assign=async(b:any,driverId:string)=>{try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});await reload();}catch(e:any){await reload();if(isDriverConflict(e)&&driverId){setConfirm({title:'Conflitto assegnazione',message:`${b.passengerName||'Corsa'} alle ${romeTime(b.pickupAt)}:\n${conflictReasons(e).map(r=>'• '+r).join('\n')}\n\nAssegnare comunque a questo autista?`,confirmLabel:'Assegna comunque',onConfirm:async()=>{try{await api.patch(`/bookings/${b.id}`,{driverId,forceConflict:true});await reload();}catch(e2:any){alert(errorMessage(e2,'Errore assegnazione'));await reload();}}});}else alert(errorMessage(e,'Errore assegnazione'));}};
     const complete=(b:any)=>setConfirm({title:'Completa corsa',message:`Segnare completata la corsa di ${b.passengerName||''} alle ${romeTime(b.pickupAt)}?`,confirmLabel:'Completa',onConfirm:async()=>{await api.patch(`/bookings/${b.id}`,{status:'COMPLETED'});await reload();}});
     const nextUnassigned=allBookings.filter((b:any)=>!b.driverId&&b.status==='CONFIRMED'&&new Date(b.pickupAt)>=new Date()).sort((a:any,b:any)=>new Date(a.pickupAt).getTime()-new Date(b.pickupAt).getTime()).slice(0,10);
     const OpsRow=({b}:{b:any})=>(<div className="flex flex-wrap items-center gap-3 p-3 bg-gray-50 rounded-2xl">

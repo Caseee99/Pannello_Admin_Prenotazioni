@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import api from '../lib/api';
 import { ChevronLeft, ChevronRight, Loader2, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { conflictReasons, errorMessage, isDriverConflict } from '../lib/conflict';
 import ConfirmModal, { type ConfirmState, STATUS_LABELS, romeDate, romeTime, routeLabel } from '../components/ConfirmModal';
 
 const COLORS:Record<string,string>={CONFIRMED:'bg-amber-100 text-amber-800',ASSIGNED:'bg-blue-100 text-blue-800',COMPLETED:'bg-emerald-100 text-emerald-800',CANCELLED:'bg-red-100 text-red-700'};
@@ -34,7 +35,7 @@ export default function CalendarView(){
  },[view,anchor]);
  const countFor=(d:Date)=>filtered.filter(b=>romeDate(b.pickupAt)===romeDate(d)).length;
  const move=(n:number)=>setAnchor(d=>view==='month'?new Date(d.getFullYear(),d.getMonth()+n,1):addDays(d,view==='week'?7*n:n));
- const assign=async(b:any,driverId:string)=>{try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});await load();}catch(e:any){alert(e.response?.data?.error||'Errore assegnazione (possibile conflitto autista)');}};
+ const assign=async(b:any,driverId:string)=>{try{await api.patch(`/bookings/${b.id}`,{driverId:driverId||null});await load();}catch(e:any){await load();if(isDriverConflict(e)&&driverId){setConfirm({title:'Conflitto assegnazione',message:`${b.passengerName||'Corsa'} alle ${romeTime(b.pickupAt)}:\n${conflictReasons(e).map(r=>'• '+r).join('\n')}\n\nAssegnare comunque a questo autista?`,confirmLabel:'Assegna comunque',onConfirm:async()=>{try{await api.patch(`/bookings/${b.id}`,{driverId,forceConflict:true});await load();}catch(e2:any){alert(errorMessage(e2,'Errore assegnazione'));await load();}}});}else alert(errorMessage(e,'Errore assegnazione'));}};
  const complete=(b:any)=>setConfirm({title:'Completa corsa',message:`Segnare come completata la corsa di ${b.passengerName||''} alle ${romeTime(b.pickupAt)}?`,confirmLabel:'Completa',onConfirm:async()=>{await api.patch(`/bookings/${b.id}`,{status:'COMPLETED'});await load();}});
  const restore=(b:any)=>setConfirm({title:'Ripristina prenotazione',message:`Ripristinare la corsa annullata di ${b.passengerName||''} alle ${romeTime(b.pickupAt)}? Tornerà in Da assegnare, senza autista.`,confirmLabel:'Ripristina',onConfirm:async()=>{try{await api.post(`/bookings/${b.id}/restore`);await load();}catch(e:any){alert(e.response?.data?.error||'Errore nel ripristino');}}});
  const title=view==='month'?anchor.toLocaleDateString('it-IT',{month:'long',year:'numeric'})
